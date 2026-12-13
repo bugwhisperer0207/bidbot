@@ -16,13 +16,32 @@ When the application is hosted on a different site, open Bidbot and select **All
 
 Bidbot uses the visible question, help text, and choice labels to interpret a field. It recognizes common profile fields and salary questions in English. It handles standard text and number fields, native dropdowns, labeled radio groups, some ARIA dropdowns, and standard resume inputs. It preserves fields that already contain a value and checks for conditional fields revealed by its changes.
 
-Bidbot scans controls in the page and in open shadow roots. If a page contains several application forms, **Fill application** handles all recognized forms in one pass. Fill the fields you want Bidbot to remember, then select **Collect HTML**. Check the field details and current values in the preview, then select **Add to database**. The confirmation shows how many field values are in the database. The local JSON training store groups answers by control type and normalized question. An unlabeled field uses its HTML name or ID as its question key. Each entry can hold multiple answers. Bidbot prefers answers confirmed on the current posting, then uses compatible choices and form details to select a saved answer. If several answers fit equally well on a new posting, the question stays in review. Use **Select a form field** if Bidbot needs help finding the application.
+Bidbot scans controls in the page and in open shadow roots. If a page contains several application forms, **Fill application** handles all recognized forms in one pass. Fill the fields you want Bidbot to remember, then select **Collect HTML**. Check the field details and current values in the preview, then select **Add to database**. Use **Select a form field** if Bidbot needs help finding the application.
+
+Bidbot looks up the visible question first, ignoring capitalization, extra whitespace and trailing question or required markers. An unlabeled field uses its HTML name or ID. A matching HTML name can also identify a short, related caption. Bidbot checks saved values for the current control type first. If none fit, it tries other single-value types under that question. It matches the actual option label before selecting a radio button or dropdown option. For example, a saved “Male” can select “Man” on a gender question. If different answers still fit, Bidbot asks for review. A verified preference for this application or site takes priority when it fits.
 
 The side panel follows the active tab in its Chrome window. Use **Refresh** after opening an application dialog, including JobDiva’s **My Application** dialog, to scan the page without entering any values. If Chrome asks for access, select **Request access to this site** in Bidbot and approve the request in Chrome’s toolbar. Chrome keeps the grant for future tabs on that site. You can also click Bidbot’s toolbar icon to grant temporary access to the current tab.
 
-For a multi-page application, fill the current page and select **Collect HTML → Add to database**, then click **Continue** and repeat. Bidbot trains the forms on the visible step. Use **Review filled answers → Verify** for answers you want to keep specific to that application step. This review omits identical previously verified or trained answers. Bidbot recognizes native radio groups whose questions sit above their option labels.
+For a multi-page application, fill the current page and select **Collect HTML → Add to database**, then click **Continue** and repeat. Use **Review filled answers → Verify** for answers you want to keep specific to that application step. This review omits identical previously verified or trained answers. Bidbot detects the fields on each page as you use it. A manually selected field only identifies the form for the current review and save.
 
-To use a project file for **Collect HTML** training, open **Settings → Training database → Link training JSON** and save `bidbot-training.json` in the project root. Bidbot copies existing browser training into the linked file on first setup, then reads and writes the file directly. The JSON contains a format `version` and a `fields` object. Each field has a `type`, a `question`, and an `answers` list with values and form context. On another browser profile, select the existing file to load those answers. If Chrome revokes file access, use **Restore file access** in Settings.
+To use a project file for **Collect HTML** training, open **Settings → Training database → Link training JSON** and save `bidbot-training.json` in the project root. Bidbot copies existing browser training into the linked file on first setup, then reads and writes the file directly. On another browser profile, select the existing file to load those answers. If Chrome revokes file access, use **Restore file access** in Settings.
+
+Version 3 groups saved answers by question, then by control type. Each array holds distinct answers for that type. An empty array marks a recognized field with no answer. A checkbox group uses a nested array so selections stay together. Bidbot reads version 1 and 2 databases and converts them on the next save.
+
+```json
+{
+  "version": 3,
+  "questions": {
+    "what is your gender": {
+      "radio": ["Male", "Man"],
+      "text": ["Male"]
+    },
+    "office locations": {
+      "multi": [["Seattle", "London"]]
+    }
+  }
+}
+```
 
 Use **Settings → Training database → Update the database manually** to find a question, edit its saved answers, and select **Save database**. For answers with multiple choices, enter one choice per line. Edits go to the linked JSON file or Bidbot’s local training store if no file is linked.
 

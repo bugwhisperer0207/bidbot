@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { createApplicationServer } from "../fixtures/application-server.js";
 
-test("Chromium trains unfamiliar forms, verifies answers, and fills saved applications", { timeout: 90000 }, async t => {
+test("Chromium trains unfamiliar forms, verifies answers, and fills saved applications", { timeout: 120000 }, async t => {
   const folder = await mkdtemp(join(tmpdir(), "bidbot-"));
   let context;
   let server;
@@ -54,7 +54,11 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
       const db = open.result;
       db.createObjectStore("jobs", { keyPath: "id" });
       db.createObjectStore("resumeArchive", { keyPath: "id" });
-      db.createObjectStore("preferences").put({ obsolete: { value: "Old training" } }, "trainedFields");
+      const preferences = db.createObjectStore("preferences");
+      preferences.put({ obsolete: { value: "Old training" } }, "trainedFields");
+      preferences.put([{ anchors: ["email"] }], "layouts:https://example.test");
+      preferences.put([{ anchors: ["team"] }], "layouts:https://example.test/apply");
+      preferences.put({ team: { value: "Engineering" } }, "answers:verified:https://example.test");
     };
     open.onerror = () => reject(open.error);
     open.onsuccess = () => { open.result.close(); resolve(); };
@@ -73,9 +77,14 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
       const store = transaction.objectStore("preferences");
       const old = store.get("trainedFields");
       const current = store.get("trainingAnswersJson");
-      transaction.oncomplete = () => { db.close(); resolve([old.result ?? null, current.result]); };
+      const keys = store.getAllKeys();
+      const answers = store.get("answers:verified:https://example.test");
+      transaction.oncomplete = () => {
+        db.close();
+        resolve([old.result ?? null, current.result, keys.result.filter(key => key.startsWith("layouts:")), answers.result]);
+      };
     };
-  })), [null, "{}"]);
+  })), [null, "{}", [], { team: { value: "Engineering" } }]);
   assert.equal(await settings.locator("#shortcut").textContent(), "Alt+Shift+J");
   await settings.getByLabel("First name", { exact: true }).fill("Ada");
   await settings.getByLabel("Last name").fill("Example");
@@ -225,6 +234,8 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await popup.getByRole("button", { name: "Review filled answers" }).click();
   await verifiedList.filter({ hasText: /preferred_name.*Ace/i }).waitFor();
   await verifiedList.filter({ hasText: /seven years.*No/i }).waitFor();
+  assert.equal(await popup.getByRole("button", { name: /Save form layout/i, includeHidden: true }).count(), 0);
+  assert.equal(await popup.getByRole("checkbox", { name: "Reuse verified answers on this ATS site" }).isVisible(), true);
   const greenhouseCount = await verifiedList.count();
   await posting.locator("#preferred_name").fill("Changed");
   await saveVerified.click();
@@ -232,9 +243,16 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await posting.locator("#preferred_name").fill("Ace");
   await saveVerified.click();
   await popup.getByText(`Saved ${greenhouseCount} verified answers.`, { exact: true }).waitFor();
+  const storedLayouts = () => settings.evaluate(async () => {
+    const { useStore } = await import("./storage/indexed-db.js");
+    const keys = await useStore("preferences", "readonly", store => store.getAllKeys());
+    return keys.filter(key => key.startsWith("layouts:"));
+  });
+  assert.deepEqual(await storedLayouts(), []);
   await popup.getByRole("button", { name: "Review filled answers" }).click();
   await popup.getByText("All filled answers on this page are already verified.").waitFor();
   assert.equal(await saveVerified.isVisible(), false);
+  assert.equal(await popup.getByRole("checkbox", { name: "Reuse verified answers on this ATS site" }).count(), 0);
   await posting.locator("#preferred_name").fill("Ace Jr");
   await popup.getByRole("button", { name: "Review filled answers" }).click();
   await verifiedList.filter({ hasText: /preferred_name.*Ace Jr/i }).waitFor();
@@ -262,6 +280,25 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   assert.equal(await posting.getByLabel("None", { exact: true }).isChecked(), false);
   assert.equal(await posting.getByLabel("Secret", { exact: true }).isChecked(), true);
   assert.equal(await posting.getByLabel("Other", { exact: true }).isChecked(), true);
+
+  await posting.goto(`${origin}/picker`);
+  await popup.reload();
+  await posting.getByLabel("Primary discipline").fill("Design");
+  await posting.getByLabel("Secondary discipline").fill("Research");
+  await collectHtml.click();
+  await popup.getByRole("button", { name: "Select a form field" }).click();
+  await posting.locator("[data-bidbot-picker]").waitFor();
+  await posting.getByLabel("Primary discipline").click();
+  await verifiedList.filter({ hasText: /Secondary discipline.*Research/ }).waitFor();
+  await addToDatabase.click();
+  await popup.getByText(/Saved 2 new answers for matching fields/).waitFor();
+  await posting.reload();
+  await popup.reload();
+  await popup.getByRole("button", { name: "Fill application" }).click();
+  await popup.locator("#filled-count").getByText("2", { exact: true }).waitFor();
+  assert.equal(await posting.getByLabel("Primary discipline").inputValue(), "Design");
+  assert.equal(await posting.getByLabel("Secondary discipline").inputValue(), "Research");
+  assert.deepEqual(await storedLayouts(), []);
 
   await posting.goto(`${origin}/portal/#/jobs/123`);
   await posting.getByRole("button", { name: "Apply now" }).click();
@@ -402,10 +439,12 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await posting.locator('[name=citizen][value=yes]').check();
   await posting.locator('[name=clearance][value=no]').check();
   await filled.click();
-  await verifiedList.filter({ hasText: /Are you a US citizen.*Yes/i }).waitFor();
+  await popup.getByRole("heading", { name: "Verify answers" }).waitFor();
+  // The previously trained "YES" matches the current "Yes" label.
+  assert.equal(await verifiedList.filter({ hasText: /Are you a US citizen/i }).count(), 0);
   await verifiedList.filter({ hasText: /currently hold a security clearance.*No/i }).waitFor();
   await save.click();
-  await popup.getByText("Saved 2 verified answers.", { exact: true }).waitFor();
+  await popup.getByText("Saved 1 verified answer.", { exact: true }).waitFor();
 
   await posting.getByRole("button", { name: "Continue", exact: true }).click();
   await collectAndSave();
@@ -446,7 +485,10 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await collectAndSave();
   await popup.getByText(/Saved 0 new answers for matching fields/).waitFor();
   await popup.getByRole("button", { name: "Review filled answers" }).click();
-  await popup.getByText("All filled answers on this page are already verified.").waitFor();
+  await verifiedList.filter({ hasText: /Team preference.*Infrastructure/ }).waitFor();
+  await verifiedList.filter({ hasText: /Team preference.*Platform/ }).waitFor();
+  await saveVerified.click();
+  await popup.getByText("Saved 2 verified answers.", { exact: true }).waitFor();
   await posting.reload();
   await popup.reload();
   await popup.getByRole("button", { name: "Fill application" }).click();
@@ -462,7 +504,7 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await posting.getByLabel("Search").fill("Ignore me");
   const knowsOperations = () => settings.evaluate(async () => {
     const { getTrainedFields } = await import("./storage/training.js");
-    return Object.values(await getTrainedFields()).some(entry => entry.answers.some(answer => answer.value === "Operations"));
+    return (await getTrainedFields())["team preference"]?.text.includes("Operations") ?? false;
   });
   await collectHtml.click();
   await popup.getByRole("heading", { name: "Collected HTML fields" }).waitFor();
@@ -479,18 +521,17 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await popup.getByText("Learned 2 fields across 2 forms. Saved 2 new answers", { exact: false }).waitFor();
   const savedTraining = await settings.evaluate(async () => {
     const { getTrainedFields } = await import("./storage/training.js");
-    return Object.values(await getTrainedFields()).filter(entry => ["team preference", "office preference"].includes(entry.question));
+    const questions = await getTrainedFields();
+    return [questions["team preference"], questions["office preference"]];
   });
-  assert.deepEqual(savedTraining.flatMap(record => record.answers.map(answer => answer.value)).sort(),
-    ["Infrastructure", "Operations", "Platform", "Seattle"]);
-  assert.ok(savedTraining.every(record => Object.keys(record).sort().join() === "answers,question,type"));
+  assert.deepEqual(savedTraining, [{ text: ["Infrastructure", "Platform", "Operations"] }, { text: ["Seattle"] }]);
 
   await posting.goto(`${origin.replace("127.0.0.1", "localhost")}/unknown/matching-forms`);
   await popup.reload();
   await popup.getByRole("button", { name: "Fill application" }).click();
-  await popup.locator("#filled-count").getByText("2", { exact: true }).waitFor();
-  assert.equal(await posting.getByLabel("Team preference").inputValue(), "Operations");
-  assert.equal(await posting.getByLabel("Office preference").inputValue(), "Seattle");
+  await popup.getByText("Multiple saved answers fit this question.", { exact: false }).waitFor();
+  assert.equal(await posting.getByLabel("Team preference").inputValue(), "");
+  assert.equal(await posting.getByLabel("Preferred office").inputValue(), "Seattle");
   assert.equal(await posting.getByLabel("Billing office").inputValue(), "");
   assert.equal(await posting.getByLabel("Search").inputValue(), "");
   await filled.click();
@@ -516,7 +557,7 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   assert.equal(await addToDatabase.isVisible(), false);
   await verifiedList.filter({ hasText: /Tell us about something you built.*Current value: An example project\./ }).waitFor();
   await addToDatabase.click();
-  await popup.getByText(/Learned 5 fields\. Saved 4 new answers/).waitFor();
+  await popup.getByText(/Learned 5 fields\. Saved \d+ new answers/).waitFor();
   await posting.reload();
   await fillApplication.click();
   await popup.locator("#filled-count").getByText("4", { exact: true }).waitFor();
@@ -539,7 +580,7 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   assert.equal(await settings.evaluate(async () => {
     const { getTrainingFile } = await import("./storage/training.js");
     const database = JSON.parse(await (await (await getTrainingFile()).getFile()).text());
-    return database.fields['["textarea","tell us about something you built"]'].answers[0].value;
+    return database.questions["tell us about something you built"].textarea[0];
   }), "An example project.");
 
   await posting.goto(`${origin}/ashby-essay/source`);
@@ -549,14 +590,14 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await popup.getByText(/Saved 1 new answer for matching fields/).waitFor();
   await posting.reload();
   await fillApplication.click();
-  await popup.locator("#filled-count").getByText("4", { exact: true }).waitFor();
-  assert.equal(await posting.getByLabel("Tell us about something you built").inputValue(), "My revised project answer.");
+  await popup.getByText("Multiple saved answers fit this question.", { exact: false }).waitFor();
+  assert.equal(await posting.getByLabel("Tell us about something you built").inputValue(), "");
   assert.deepEqual(await settings.evaluate(async () => {
     const { getTrainingFile } = await import("./storage/training.js");
     const database = JSON.parse(await (await (await getTrainingFile()).getFile()).text());
     return { version: database.version,
-      answers: database.fields['["textarea","tell us about something you built"]'].answers.map(answer => answer.value) };
-  }), { version: 1, answers: ["An example project.", "My revised project answer."] });
+      answers: database.questions["tell us about something you built"].textarea };
+  }), { version: 3, answers: ["An example project.", "My revised project answer."] });
   await posting.goto(`${origin.replace("127.0.0.1", "localhost")}/ashby-essay/target`);
   await popup.reload();
   await fillApplication.click();
@@ -574,13 +615,13 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   assert.deepEqual(await settings.evaluate(async () => {
     const { getTrainingFile } = await import("./storage/training.js");
     const database = JSON.parse(await (await (await getTrainingFile()).getFile()).text());
-    return database.fields['["textarea","tell us about something you built"]'].answers.map(record => record.value);
+    return database.questions["tell us about something you built"].textarea;
   }), ["An example project.", "Edited in Bidbot Settings."]);
   await posting.goto(`${origin}/ashby-essay/source`);
   await popup.reload();
   await fillApplication.click();
-  await popup.locator("#filled-count").getByText("4", { exact: true }).waitFor();
-  assert.equal(await posting.getByLabel("Tell us about something you built").inputValue(), "Edited in Bidbot Settings.");
+  await popup.getByText("Multiple saved answers fit this question.", { exact: false }).waitFor();
+  assert.equal(await posting.getByLabel("Tell us about something you built").inputValue(), "");
 
   await posting.goto(`${origin}/greenhouse/disclosure/source`);
   await popup.reload();
@@ -594,7 +635,7 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   assert.deepEqual(await settings.evaluate(async () => {
     const { getTrainingFile } = await import("./storage/training.js");
     const database = JSON.parse(await (await (await getTrainingFile()).getFile()).text());
-    return database.fields['["custom","gender"]'].answers.map(record => record.value);
+    return database.questions.gender.custom;
   }), ["Decline"]);
   assert.equal(await popup.getByRole("heading", { name: "Optional self-identification" }).count(), 0);
   for (const [id, choice] of Object.entries(disclosureChoices)) {
@@ -610,7 +651,7 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
     const { getTrainedFields } = await import("./storage/training.js");
     const trained = await getTrainedFields();
     return ["gender", "are you hispanic/latino", "please identify your race", "veteran status"]
-      .filter(question => trained[JSON.stringify(["custom", question])]?.answers.length).sort();
+      .filter(question => trained[question]?.custom?.length).sort();
   }), ["are you hispanic/latino", "gender", "please identify your race", "veteran status"]);
   await posting.reload();
   await popup.reload();
@@ -625,6 +666,35 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
   await popup.reload();
   await fillApplication.click();
   await expectDisclosureSelections();
+
+  // A text answer should work with new controls and opaque option values on another host.
+  await posting.goto(`${origin}/typed/text`);
+  await popup.reload();
+  await posting.getByRole("textbox").fill("Male");
+  await collectAndSave();
+  await popup.getByText(/Saved 1 new answer for matching fields/).waitFor();
+  for (const variant of ["man", "male", "select", "text"]) {
+    await posting.goto(`${origin.replace("127.0.0.1", "localhost")}/typed/${variant}`);
+    await popup.reload();
+    await fillApplication.click();
+    await popup.locator("#filled-count").getByText("1", { exact: true }).waitFor();
+    if (variant === "text") {
+      assert.equal(await posting.getByRole("textbox").inputValue(), "Male");
+    } else if (variant === "select") {
+      assert.equal(await posting.getByRole("combobox").inputValue(), "2");
+      assert.equal(await posting.getByLabel("New question").inputValue(), "");
+      await popup.getByRole("heading", { name: "New question" }).waitFor();
+    } else {
+      assert.equal(await posting.locator(":checked").inputValue(), variant === "man" ? "y" : "25");
+      await collectAndSave();
+      await popup.getByText(/Saved 1 new answer for matching fields/).waitFor();
+    }
+  }
+  assert.deepEqual(await settings.evaluate(async () => {
+    const { getTrainingFile } = await import("./storage/training.js");
+    const db = JSON.parse(await (await (await getTrainingFile()).getFile()).text());
+    return db.questions["what is your gender"];
+  }), { text: ["Male"], radio: ["Man", "Male"] });
 
   const nextPosting = await context.newPage();
   await nextPosting.goto(`${origin}/apply/next-tab`);

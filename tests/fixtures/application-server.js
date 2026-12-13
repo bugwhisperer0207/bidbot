@@ -9,6 +9,33 @@ const ashby = readPage("ashby");
 export function createApplicationServer() {
   return createServer((request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
+    if (request.url === "/picker") {
+      response.end(`<!doctype html><main>
+        <label>Primary discipline<input name="q1"></label>
+        <label>Secondary discipline<input name="q2"></label>
+      </main>`);
+      return;
+    }
+    if (request.url.startsWith("/typed/")) {
+      const variant = request.url.slice("/typed/".length);
+      const question = "What is your gender?";
+      const form = {
+        text: `<label>${question} *<input name="question_123" required></label>`,
+        select: `<label>${question}<select name="question_456" required>
+          <option value="">Select...</option><option value="1">Woman</option><option value="2">Man</option>
+          </select></label>`,
+        man: `<fieldset><legend>${question}</legend>
+          <label><input type="radio" name="q9" value="x">Woman</label>
+          <label><input type="radio" name="q9" value="y">Man</label></fieldset>`,
+        male: `<fieldset><legend>${question}</legend>
+          <label><input type="radio" name="q10" value="24">Female</label>
+          <label><input type="radio" name="q10" value="25">Male</label></fieldset>`
+      };
+      response.end(variant === "select" ?
+        `<!doctype html><form>${form[variant]}<label>New question<input name="question_123" required></label></form>` :
+        `<!doctype html><form id="application-form">${form[variant]}</form>`);
+      return;
+    }
     if (request.url === "/portal/") {
       response.end(`<!doctype html><title>Candidate Portal</title><main>
         <form><h2>Job application</h2><label>First name<input name="first_name"></label>
@@ -44,7 +71,7 @@ export function createApplicationServer() {
       const matching = request.url === "/unknown/matching-forms";
       response.end(`<!doctype html><title>Details</title><main>
         <form><h2>Department</h2><label>Team preference<input name="${matching ? "team_982" : "team_preference"}" required></label></form>
-        <form><h2>Assignment</h2><label>Office preference<input name="${matching ? "office_982" : "office"}" required></label></form>
+        <form><h2>Assignment</h2><label>${matching ? "Preferred office" : "Office preference"}<input name="${matching ? "office_preference" : "office"}" required></label></form>
         ${matching ? '<form><label>Billing office<input name="office" required></label></form>' : ''}
         <form action="/search"><label>Search<input name="q"></label><button type="submit">Search</button></form>
       </main>`);

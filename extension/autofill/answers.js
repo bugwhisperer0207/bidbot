@@ -62,39 +62,91 @@
     .replace(/^(?:application|applicant|candidate|profile|contact|personal)-(?!(?:location)$)/, "");
   const questionLabel = value => normalize(value).replace(/^[*\s]+|[?*:：\s]+$/g, "")
     .replace(/\s*\((?:required|optional)\)$/, "");
+  const normalizeQuestion = value => questionLabel(value).replace(/[?*:：\s]+$/g, "").replace(/[‘’]/g, "'");
+  function trainingType(field) {
+    return field.kind === "text" ? field.type || "text" : field.kind;
+  }
+
   function trainingKey(field) {
-    const type = field.kind === "text" ? field.type || "text" : field.kind;
-    const label = questionLabel(field.label).replace(/[‘’]/g, "'");
+    const type = trainingType(field);
+    const label = normalizeQuestion(field.label);
     const question = label && !/^(?:type here|enter (?:text|your answer)|select|choose)[. …]*$/.test(label)
-      ? label : normalize(field.name || field.id);
-    return type && question ? JSON.stringify([type, question]) : null;
-  }
-  function trainingContext(field, formLabel) {
-    return Object.fromEntries(Object.entries({ name: field.name, id: field.id, section: field.section,
-      help: field.help, form: formLabel }).map(([key, value]) => [key, normalize(value)]).filter(([, value]) => value));
+      ? label : normalizeQuestion(field.name || field.id);
+    return type && question ? { question, type } : null;
   }
 
-  function trainedAnswer(entry, context, options = [], posting) {
-    const answers = entry?.answers || [];
-    const compatible = answers.filter(({ value }) => !options.length ||
-      (Array.isArray(value) ? value : [value]).every(choice => selectOption(options, choice)));
-    const values = new Map();
-    for (const { value, context: saved, posting: source, confirmedAt } of compatible) {
-      const score = Object.keys(context).filter(key => context[key] === saved[key]).length;
-      const key = answerValue(value);
-      const currentPosting = Boolean(posting && posting === source);
-      const rank = { currentPosting, score, confirmedAt: currentPosting ? confirmedAt || 0 : 0 };
-      const previous = values.get(key);
-      if (!previous || compareTrainingRank(rank, previous) > 0) values.set(key, { value, ...rank });
+  function findTrainedField(questions, field) {
+    const key = trainingKey(field);
+    if (!key) return;
+    const { question, type } = key;
+    if (Object.hasOwn(questions, question)) return { question, type, types: questions[question] };
+
+    // Keep older name-based matches for short captions, never over a different explicit question.
+    if (/\?|^(?:are|can|could|do|have|how|what|would)\b/i.test(field.label || "")) return;
+    const names = [normalizeQuestion(field.name), identity(field.name).replace(/-/g, " ")];
+    const name = names.find(name => name && Object.hasOwn(questions, name) &&
+      Object.hasOwn(questions[name], type) && (!field.label ||
+        name.split(/\W+/).some(word => word.length > 2 && question.split(/\W+/).includes(word))));
+    if (name) return { question: name, type, types: questions[name] };
+  }
+
+  // These are equivalent labels only for the gender question. Never supply a default.
+  function optionMeaning(question, value) {
+    const text = normalize(value);
+    if (/^(?:what is |what's )?(?:your )?gender(?: identity)?$/.test(question)) {
+      if (text === "man") return "male";
+      if (text === "woman") return "female";
     }
-    if (!values.size) return {};
-    const ranked = [...values.values()].sort((a, b) => compareTrainingRank(b, a));
-    const [best, next] = ranked;
-    return !next || compareTrainingRank(best, next) > 0 ? { value: best.value } : { ambiguous: true };
+    return text;
   }
 
-  const compareTrainingRank = (a, b) => Number(a.currentPosting) - Number(b.currentPosting) ||
-    a.score - b.score || a.confirmedAt - b.confirmedAt;
+  function matchingValues({ question, type }, values, options) {
+    const matches = new Map();
+    for (const value of values) {
+      if (Array.isArray(value)) {
+        if (type !== "multi" || !value.length) continue;
+        const selected = options.length ? value.map(choice => selectOption(options, choice)) : value;
+        if (selected.every(Boolean)) matches.set(answerValue(selected), selected);
+        continue;
+      }
+      if (type === "multi" || !normalize(value)) continue;
+      if (type === "number" && !/^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value)) continue;
+      if (type === "month" && !/^\d{4,}-(?:0[1-9]|1[0-2])$/.test(value)) continue;
+      const meaning = optionMeaning(question, value);
+      let selected = value;
+      if (options.length) {
+        selected = selectOption(options, value);
+        if (!selected) {
+          const equivalents = options.filter(option => optionMeaning(question, option) === meaning);
+          if (equivalents.length !== 1) continue;
+          selected = equivalents[0];
+        }
+      }
+      if (!matches.has(meaning)) matches.set(meaning, selected);
+    }
+    if (matches.size > 1) return { ambiguous: true };
+    return matches.size ? { value: matches.values().next().value } : {};
+  }
+
+  const singleValueTypes = new Set(["text", "input", "textarea", "email", "tel", "url", "number", "month",
+    "radio", "toggle", "select", "custom"]);
+
+  function trainedAnswer(entry, options = [], preferred) {
+    if (!entry) return preferred === undefined ? {} : { value: preferred };
+    if (preferred !== undefined) {
+      const scoped = matchingValues(entry, [preferred], options);
+      if (scoped.value !== undefined) return scoped;
+    }
+    const { type, types } = entry;
+    const sameType = Object.hasOwn(types, type) ? types[type] : [];
+    const direct = matchingValues(entry, sameType, options);
+    if (direct.value !== undefined || direct.ambiguous || !singleValueTypes.has(type)) return direct;
+
+    // A saved set of checkboxes is one answer, never a list of single-choice alternatives.
+    const alternatives = Object.entries(types).flatMap(([other, values]) =>
+      other !== type && singleValueTypes.has(other) ? values : []);
+    return matchingValues(entry, alternatives, options);
+  }
 
   const answerValue = value => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
   const resumeIdentity = question => question.kind === "file" &&
@@ -155,7 +207,7 @@
     }
     if (Object.hasOwn(overrides, question.key)) return answer(exact);
 
-    const name = standardField(question) || question.profileField;
+    const name = standardField(question);
     if (name) {
       const value = profile[name];
       if (name === "street" && /city.*(?:region|state).*country/.test(normalize(question.help))) {
@@ -255,5 +307,5 @@
   }
 
   globalThis.bidbotAnswers = { normalize, resolve, salaryOption, standardField, resumeIdentity,
-    trainingKey, trainingContext, trainedAnswer, answerValue };
+    normalizeQuestion, trainingKey, findTrainedField, trainedAnswer, answerValue };
 })();

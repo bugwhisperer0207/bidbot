@@ -1,35 +1,26 @@
 import { applicationTabUrl, findJob, hostPattern, jobKey, webUrl } from "./shared/urls.js";
-import { listJobs, setJobAnswer } from "./storage/jobs.js";
+import { listJobs } from "./storage/jobs.js";
 import { importLocalProfile } from "./storage/local-profile.js";
 import { archiveDownload, getActiveDownload, getDefaultResume, readDownload } from "./storage/resumes.js";
 import { getTrainedFields, rememberFields } from "./storage/training.js";
-import { getLayouts, getLearned, learnAnswer, learnAnswers, rememberLayouts } from "./storage/verified.js";
+import { getLearned, learnAnswer, learnAnswers } from "./storage/verified.js";
 
 const running = new Set();
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const reportKey = tabId => `report:${tabId}`;
 const routeKey = tabId => `route:${tabId}`;
 const answerScope = (url, step) => `verified:${jobKey(url)}${step?.number ? `|step:${step.number}` : ""}`;
-const { answerValue, trainedAnswer } = globalThis.bidbotAnswers;
-async function postingContext(url, step) {
-  const bytes = new TextEncoder().encode(answerScope(url, step));
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
-}
+const { answerValue, findTrainedField, trainedAnswer } = globalThis.bidbotAnswers;
 
 function trainingRows(fields) {
-  return fields.filter(field => field.signature).map(({ signature, context, saveValue, value }) =>
-    ({ signature, context, saveValue, value: saveValue ? value : null }));
+  return fields.filter(field => field.signature).map(({ signature, saveValue, value }) =>
+    ({ ...signature, value: saveValue ? value : null }));
 }
 
 chrome.action.onClicked.addListener(tab => {
   if (tab.windowId !== undefined) void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
   if (tab.url) void chrome.runtime.sendMessage({ type: "tab-access-refreshed", tabId: tab.id }).catch(() => {});
 });
-
-async function layoutsFor(url) {
-  const [page, site] = await Promise.all([getLayouts(jobKey(url)), getLayouts(webUrl(url).origin)]);
-  return [...(page || []), ...(site || [])];
-}
 
 async function report(tabId, data) {
   await chrome.storage.session.set({ [reportKey(tabId)]: data });
@@ -41,7 +32,7 @@ async function report(tabId, data) {
 
 async function inspect(tabId, expected, previous, requireApplication) {
   const target = { tabId };
-  const [layouts, trained] = await Promise.all([layoutsFor(expected), getTrainedFields()]);
+  const trained = await getTrainedFields();
   for (let attempt = 0; attempt < 12; attempt++) {
     const tab = await chrome.tabs.get(tabId);
     if (tab.status !== "complete" || tab.pendingUrl ||
@@ -54,12 +45,12 @@ async function inspect(tabId, expected, previous, requireApplication) {
     }
     await chrome.scripting.executeScript({ target, files: ["autofill/answers.js", "autofill/form.js"] });
     const [{ result, documentId }] = await chrome.scripting.executeScript({
-      target, args: [requireApplication, layouts, trained || {}], func: (strict, learned, fields) => globalThis.bidbotForm.inspect(strict, learned, fields)
+      target, args: [requireApplication, trained], func: (strict, fields) => globalThis.bidbotForm.inspect(strict, fields)
     });
     if (!result) throw new Error("Bidbot couldn’t read this page. Refresh the application and try again.");
     if (jobKey(result.url) !== jobKey(expected)) throw new Error("The page changed. Run autofill again.");
     if (result.hasForm || (attempt >= 3 && result.links.length) || attempt === 11) {
-      return { ...result, documentId, layouts, trained };
+      return { ...result, documentId, trained };
     }
     await wait(250);
   }
@@ -71,21 +62,12 @@ async function readVerified(tabId, expected, pick = false, training = false) {
   const tab = await chrome.tabs.get(tabId);
   const url = applicationTabUrl(tab);
   if (expected && expected.url !== url) throw new Error("The application changed. Review its answers again.");
-  let target = { tabId };
+  const target = { tabId };
   await chrome.scripting.executeScript({ target, files: ["autofill/answers.js", "autofill/form.js"] });
-  const [layouts, trained] = await Promise.all([layoutsFor(url), getTrainedFields()]);
-  if (expected?.layouts?.length) layouts.unshift(...expected.layouts);
-  if (pick) {
-    const [{ documentId, result: picked }] = await chrome.scripting.executeScript({
-      target, func: () => globalThis.bidbotForm.pickLayout()
-    });
-    if (!picked?.layout) throw new Error(picked?.error || "Bidbot couldn’t read the selected field. Select it again.");
-    layouts.unshift(picked.layout);
-    target = { tabId, documentIds: [documentId] };
-  }
+  const trained = await getTrainedFields();
   const [{ documentId, result }] = await chrome.scripting.executeScript({
-    target, args: [url, layouts, trained || {}, training],
-    func: (page, learned, fields, train) => globalThis.bidbotForm.captureAnswers(page, learned, fields, train)
+    target, args: [{ url, trained, training, pick, picked: expected?.picked === true }],
+    func: args => globalThis.bidbotForm.captureAnswers(args)
   });
   if (!result) throw new Error("Bidbot couldn’t read the application fields. Refresh the application and try again.");
   if (expected && expected.documentId !== documentId) throw new Error("The application reloaded. Review its answers again.");
@@ -95,13 +77,17 @@ async function readVerified(tabId, expected, pick = false, training = false) {
 }
 
 async function unverified({ url, step, answers }) {
-  const [form, site, trained, posting] = await Promise.all([
-    getLearned(answerScope(url, step)), getLearned(`verified:${webUrl(url).origin}`), getTrainedFields(), postingContext(url, step)
+  const [form, site, trained] = await Promise.all([
+    getLearned(answerScope(url, step)), getLearned(`verified:${webUrl(url).origin}`), getTrainedFields()
   ]);
   return answers.filter(answer => {
-    const learned = form?.[answer.key] ?? (answer.reusable ? site?.[answer.key] : undefined) ??
-      trainedAnswer(trained[answer.signature], answer.context, answer.metadata.options.map(option => option.label), posting).value;
-    return answerValue(learned?.value ?? learned) !== answerValue(answer.value);
+    const scoped = form?.[answer.key] ?? (answer.reusable ? site?.[answer.key] : undefined);
+    const options = answer.metadata.options.map(option => option.label);
+    // Closed custom menus expose the selected label without the rest of the options.
+    if (!options.length && answer.metadata.kind === "custom") options.push(answer.value);
+    const entry = answer.signature && findTrainedField(trained, answer.metadata);
+    const learned = trainedAnswer(entry, options, scoped?.value ?? scoped);
+    return answerValue(learned.value) !== answerValue(answer.value);
   });
 }
 
@@ -183,10 +169,9 @@ async function run(tabId, approvedDestination) {
       getLearned(formScope), getLearned(siteScope), getLearned(answerScope(page.url, page.step)), getLearned(`verified:${siteScope}`)
     ]);
     const uploadToken = download && crypto.randomUUID();
-    const trainingPosting = await postingContext(page.url, page.step);
     const [{ result }] = await chrome.scripting.executeScript({
       target,
-      args: [{ url: page.url, step: page.step, profile, resume, strict, layouts: page.layouts, trained: page.trained || {}, posting: trainingPosting, uploadToken, verifiedForm, verifiedSite,
+      args: [{ url: page.url, step: page.step, profile, resume, strict, trained: page.trained, uploadToken, verifiedForm, verifiedSite,
         overrides: { ...formAnswers, ...job?.answers?.[jobKey(page.url)] }, learned: siteAnswers }],
       func: args => globalThis.bidbotForm.fill(args)
     });
@@ -275,18 +260,18 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         throw new Error("The fields or values changed. Collect HTML again before saving.");
       }
       if (!fields.length) throw new Error("Bidbot couldn’t read any trainable fields on this page.");
-      const saved = await rememberFields(fields, await postingContext(result.url, result.step));
-      return { count: fields.length, saved, confirmed: fields.filter(field => field.saveValue).length,
+      const saved = await rememberFields(fields);
+      return { count: fields.length, saved, confirmed: fields.filter(field => field.value !== null).length,
         forms: result.forms, step: result.step };
     })().then(reply, error => reply({ error: error.message, accessRequired: error.code === "tab-access" }));
     return true;
   } else if (message.type === "save-verified") {
     (async () => {
-      if (!Array.isArray(message.selection) || (!message.selection.length && !message.saveLayout) || !message.snapshot?.documentId) {
-        throw new Error("Select a layout or at least one verified answer.");
+      if (!Array.isArray(message.selection) || !message.selection.length || !message.snapshot?.documentId) {
+        throw new Error("Review the filled answers before verifying.");
       }
-      const { url, step, answers, layouts } = await readVerified(message.tabId, message.snapshot);
-      if (!answers) throw new Error("The application layout changed. Review it again before saving.");
+      const { url, step, answers } = await readVerified(message.tabId, message.snapshot);
+      if (!answers) throw new Error("The application changed. Review it again before saving.");
       const current = new Map(answers.map(answer => [answer.key, answer]));
       const requested = [...new Map(message.selection.map(({ key, value }) => {
         const answer = current.get(key);
@@ -294,16 +279,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         return [key, answer];
       })).values()];
       const selection = await unverified({ url, step, answers: requested });
-      if (layouts?.length) {
-        await rememberLayouts(jobKey(url), layouts);
-        if (message.reuse) await rememberLayouts(webUrl(url).origin, layouts);
-      } else if (message.saveLayout && !selection.length) throw new Error("This form has too few recognizable fields to learn its layout.");
-      if (selection.length) await learnAnswers(answerScope(url, step), Object.fromEntries(selection.map(({ key, value, metadata }) => [key, { value, field: metadata }])));
+      if (selection.length) await learnAnswers(answerScope(url, step), Object.fromEntries(selection.map(({ key, value }) => [key, { value }])));
       const reusable = selection.filter(answer => answer.reusable);
       if (message.reuse && reusable.length) {
-        await learnAnswers(`verified:${webUrl(url).origin}`, Object.fromEntries(reusable.map(({ key, value, metadata }) => [key, { value, field: metadata }])));
+        await learnAnswers(`verified:${webUrl(url).origin}`, Object.fromEntries(reusable.map(({ key, value }) => [key, { value }])));
       }
-      return { saved: selection.length, layouts: layouts?.length || 0 };
+      return { saved: selection.length };
     })().then(reply, error => reply({ error: error.message }));
     return true;
   } else if (message.type === "save-answer") {
@@ -325,17 +306,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         });
         if (current?.number !== report.step.number) throw new Error("The application step changed. Run autofill again on this step.");
       }
-      await rememberFields([{ signature: field.signature, context: field.context, value, saveValue: true }],
-        await postingContext(report.url, report.step));
-      if (!report.step) {
-        if (report.jobId) await setJobAnswer(report.jobId, jobKey(report.url), field.key, value);
-        else await learnAnswer(jobKey(report.url), field.key, value);
+      await rememberFields([{ ...field.signature, value }]);
+      if (field.confirmedKey && field.needsPreference) {
+        await learnAnswer(answerScope(report.url, report.step), field.confirmedKey, { value });
       }
-      if (message.reuse && field.reusable && field.learnedKey) await learnAnswer(webUrl(report.url).origin, field.learnedKey, value);
-      if (field.confirmedKey) {
-        const record = { value, field: field.field };
-        await learnAnswer(answerScope(report.url, report.step), field.confirmedKey, record);
-        if (message.reuse && field.reusable) await learnAnswer(`verified:${webUrl(report.url).origin}`, field.confirmedKey, record);
+      if (message.reuse && field.reusable && field.confirmedKey) {
+        await learnAnswer(`verified:${webUrl(report.url).origin}`, field.confirmedKey, { value });
       }
     })().then(() => reply({ saved: true }), error => reply({ error: error.message }));
     return true;

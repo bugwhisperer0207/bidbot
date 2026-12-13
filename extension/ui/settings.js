@@ -139,23 +139,24 @@ function filterTrainingEntries() {
 
 function showTrainingEntries() {
   trainingInputs = [];
-  const sorted = Object.entries(trainingSnapshot.fields).sort(([, a], [, b]) => a.question.localeCompare(b.question));
-  const rows = sorted.map(([signature, field]) => {
+  const sorted = Object.entries(trainingSnapshot.questions).sort(([a], [b]) => a.localeCompare(b));
+  const rows = sorted.map(([question, types]) => {
     const row = element("fieldset", "");
-    row.dataset.search = `${field.question} ${field.type}`.toLowerCase();
-    row.append(element("legend", field.question), element("p", field.type, { className: "hint" }));
-    if (!field.answers.length) row.append(element("p", "No saved answer", { className: "hint" }));
-    field.answers.forEach(({ value, context }, index) => {
-      const multiple = Array.isArray(value);
-      const original = multiple ? value.join("\n") : value;
-      const input = element("textarea", "", { rows: 2, value: original });
-      const label = element("label", `Answer ${index + 1}${multiple ? " (one choice per line)" : ""}`);
-      const description = [context.form, context.section, context.help].filter(Boolean).join(" · ") || context.name || context.id;
-      if (description) label.append(element("span", ` · ${description}`, { className: "hint" }));
-      label.append(input);
-      row.append(label);
-      trainingInputs.push({ signature, index, input, original, multiple });
-    });
+    row.dataset.search = [question, ...Object.keys(types)].join(" ").toLowerCase();
+    row.append(element("legend", question));
+    for (const [type, values] of Object.entries(types)) {
+      row.append(element("p", type, { className: "hint" }));
+      if (!values.length) row.append(element("p", "No saved answer", { className: "hint" }));
+      values.forEach((value, index) => {
+        const multiple = Array.isArray(value);
+        const original = multiple ? value.join("\n") : value;
+        const input = element("textarea", "", { rows: 2, value: original });
+        const label = element("label", `Answer ${index + 1} · ${type}${multiple ? " (one choice per line)" : ""}`);
+        label.append(input);
+        row.append(label);
+        trainingInputs.push({ question, type, index, input, original, multiple });
+      });
+    }
     return row;
   });
   trainingEntries.replaceChildren(...rows);
@@ -191,7 +192,7 @@ closeTraining.addEventListener("click", () => {
 trainingEditor.addEventListener("submit", async event => {
   event.preventDefault();
   const edits = trainingInputs.filter(({ input, original }) => input.value !== original)
-    .map(({ signature, index, input, multiple }) => ({ signature, index,
+    .map(({ question, type, index, input, multiple }) => ({ question, type, index,
       value: multiple ? input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : input.value.trim() }));
   if (!edits.length) {
     editorStatus.textContent = "No changes to save.";

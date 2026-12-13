@@ -2,7 +2,7 @@ export const trainingDatabase = "trainingAnswersJson";
 
 function openJobs() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("bidbot", 4);
+    const request = indexedDB.open("bidbot", 5);
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) request.result.createObjectStore("jobs", { keyPath: "id" });
       if (event.oldVersion < 2) request.result.createObjectStore("preferences");
@@ -11,6 +11,10 @@ function openJobs() {
         const preferences = request.transaction.objectStore("preferences");
         preferences.delete("trainedFields");
         preferences.put("{}", trainingDatabase);
+      }
+      if (event.oldVersion < 5) {
+        // Remove only the old per-page and per-site form layouts.
+        request.transaction.objectStore("preferences").delete(IDBKeyRange.bound("layouts:", "layouts;", false, true));
       }
     };
     request.onsuccess = () => resolve(request.result);

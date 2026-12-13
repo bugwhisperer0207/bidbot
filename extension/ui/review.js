@@ -147,7 +147,7 @@ function showVerified(snapshot) {
   verifiedReview.replaceChildren(element("h2", "Verify answers"));
   verifiedReview.hidden = false;
   if (snapshot.needsSelection) {
-    verifiedReview.append(element("p", "Bidbot couldn’t identify this form. Select any input on the application to teach its layout.", "review-notice"));
+    verifiedReview.append(element("p", "Select a field in the application to review its answers.", "review-notice"));
     const pick = element("button", "Select a form field");
     pick.addEventListener("click", async () => {
       pick.disabled = true;
@@ -169,7 +169,7 @@ function showVerified(snapshot) {
   verifiedReview.append(element("p", snapshot.answers.length ?
     "Check the values below. Verify saves all of these answers at once." :
     snapshot.alreadyVerified ? "All filled answers on this page are already verified." :
-      "There are no filled answers to verify. You can still save the layout.", "hint"));
+      "There are no filled answers to verify.", "hint"));
   const form = element("form");
   const list = element("ul", "", "review-list");
   for (const answer of snapshot.answers) {
@@ -181,7 +181,7 @@ function showVerified(snapshot) {
   }
   const reuse = element("input");
   reuse.type = "checkbox";
-  const scope = element("label", "Reuse the form layout and matching approved answers on this ATS site", "check");
+  const scope = element("label", "Reuse verified answers on this ATS site", "check");
   scope.prepend(reuse);
   const save = element("button", "Verify");
   save.hidden = !snapshot.answers.length;
@@ -189,40 +189,29 @@ function showVerified(snapshot) {
   cancel.type = "button";
   cancel.addEventListener("click", () => { verifiedReview.hidden = true; readVerified.focus(); });
   const actions = element("div", "", "actions");
-  const saveLayout = element("button", "Save form layout", "secondary");
-  saveLayout.type = "button";
-  saveLayout.hidden = !snapshot.layouts?.length;
-  if (snapshot.layouts?.length > 1) saveLayout.textContent = "Save form layouts";
-  actions.append(save, saveLayout, cancel);
+  actions.append(save, cancel);
   const feedback = element("p", "", "review-notice");
   feedback.setAttribute("role", "status");
-  form.append(list, scope, actions, feedback);
-  async function persist(layoutOnly) {
-    const selection = layoutOnly ? [] : snapshot.answers.map(({ key, value }) => ({ key, value }));
+  if (snapshot.answers.length) form.append(list, scope);
+  form.append(actions, feedback);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const selection = snapshot.answers.map(({ key, value }) => ({ key, value }));
     save.disabled = true;
-    saveLayout.disabled = true;
     try {
       const reply = await requestBackground("save-verified", {
         selection, reuse: reuse.checked,
-        saveLayout: layoutOnly, snapshot: { url: snapshot.url, documentId: snapshot.documentId, layouts: snapshot.layouts, step: snapshot.step }
+        snapshot: { url: snapshot.url, documentId: snapshot.documentId, step: snapshot.step, picked: snapshot.picked }
       });
-      if (!layoutOnly) {
-        list.replaceChildren();
-        save.hidden = true;
-      }
-      feedback.textContent = layoutOnly ? (reply.layouts > 1 ? `Saved ${reply.layouts} form layouts.` : "Saved the form layout.") :
-        reply.saved ? `Saved ${reply.saved} verified ${reply.saved === 1 ? "answer" : "answers"}.` : "These answers are already verified.";
+      list.remove();
+      scope.remove();
+      save.hidden = true;
+      feedback.textContent = reply.saved ? `Saved ${reply.saved} verified ${reply.saved === 1 ? "answer" : "answers"}.` :
+        "These answers are already verified.";
     } catch (error) {
       showRequestError(error, feedback);
-      save.disabled = !snapshot.answers.length;
-    } finally {
-      saveLayout.disabled = false;
+      save.disabled = false;
     }
-  }
-  saveLayout.addEventListener("click", () => persist(true));
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    void persist(false);
   });
   verifiedReview.append(form);
 }
@@ -250,7 +239,7 @@ function showCollected(snapshot) {
     const options = field.options.map(option => option.label);
     if (options.length) item.append(element("span", `Choices: ${options.join(" · ")}`, "verified-value hint"));
     item.append(element("span", blocked ? "Value hidden" : `Current value: ${Array.isArray(value) ? value.join(" · ") : value ?? "Empty"}`, "verified-value"));
-    if (!saveValue) item.append(element("span", signature ? "Only field details will be saved" : "Skipped by training", "hint"));
+    if (!saveValue) item.append(element("span", signature ? "Only the question and type will be saved" : "Skipped by training", "hint"));
     list.append(item);
   }
   verifiedReview.append(actions, feedback, list);

@@ -1,5 +1,5 @@
 (() => {
-  const { normalize, resolve, standardField, resumeIdentity, trainingKey, trainingContext, trainedAnswer } = globalThis.bidbotAnswers;
+  const { normalize, resolve, standardField, resumeIdentity, trainingKey, findTrainedField, trainedAnswer } = globalThis.bidbotAnswers;
   const selector = "input, textarea, select, [role=combobox], button[aria-haspopup=listbox]";
   const customSelector = "[role=combobox], button[aria-haspopup=listbox]";
   const ignored = new Set(["button", "submit", "reset", "image", "hidden", "password", "search"]);
@@ -137,60 +137,12 @@
     });
   }
 
-  function layoutKey(field) {
-    if (field.kind === "file") return isResume(field.element) ? JSON.stringify(["input", "file", "resume"]) : "";
-    if (["checkbox", "unsupported"].includes(field.kind)) return "";
-    const label = normalize(field.label).replace(/[*?: ]+$/g, "");
-    const base = standardField(field) || label || normalize(field.name || field.id);
-    return base && JSON.stringify([field.element.localName, field.type || "", base]);
+  function recognizable(field) {
+    if (field.kind === "file") return isResume(field.element);
+    return !["checkbox", "unsupported"].includes(field.kind) && Boolean(standardField(field) || trainingKey(field));
   }
 
-  function layoutOf(root, inventory = false, single = false, fields = describeFields(root)) {
-    const step = wizardStep();
-    const anchors = [...new Set(fields.map(layoutKey).filter(Boolean))];
-    if (anchors.length < (step || single ? 1 : 2)) return null;
-    const layout = { anchors: anchors.slice(0, 30), tag: root.localName, id: root.id || "",
-      caption: formCaption(root), step: step?.number };
-    if (inventory) layout.fields = fields.map(field => ({
-      ...fieldMetadata(field), required: field.required, profileField: standardField(field)
-    }));
-    return layout;
-  }
-
-  function matchLayouts(layouts) {
-    if (!layouts?.length) return [];
-    const fields = describeFields(document.body).map(field => ({ element: field.element, key: layoutKey(field) })).filter(item => item.key);
-    const matches = new Set();
-    const step = wizardStep();
-    for (const { anchors, tag, id, caption, step: savedStep } of layouts) {
-      if (!anchors?.length || (savedStep && savedStep !== step?.number)) continue;
-      const keys = new Set(anchors);
-      const counts = new Map();
-      for (const { element, key } of fields) {
-        if (!keys.has(key)) continue;
-        for (let node = parent(element); node; node = parent(node)) {
-          if (!counts.has(node)) counts.set(node, new Set());
-          counts.get(node).add(key);
-        }
-      }
-      const candidates = [...counts].filter(([root, shared]) => (!tag || root.localName === tag) &&
-        (keys.size > 1 || savedStep || root.matches("form,[role=form]") || (id && root.id === id)) &&
-        shared.size >= Math.ceil(keys.size * .75));
-      const ranked = [];
-      for (const [root, shared] of candidates) {
-        if (candidates.some(([child, childKeys]) => child !== root && childKeys.size === shared.size && contains(root, child))) continue;
-        const extras = fields.filter(({ element, key }) => !keys.has(key) && contains(root, element)).length;
-        const sameIdentity = (id && root.id === id) || (caption && normalize(caption) === normalize(formCaption(root)));
-        const score = shared.size / keys.size - Math.min(extras, 10) / 100 + (sameIdentity ? .02 : 0);
-        ranked.push([root, score]);
-      }
-      ranked.sort((a, b) => b[1] - a[1]);
-      if (ranked.length && ranked[0][1] !== ranked[1]?.[1]) matches.add(ranked[0][0]);
-    }
-    return [...matches];
-  }
-
-  function pickLayout() {
+  function pickField() {
     return new Promise(resolve => {
       const hint = document.createElement("div");
       hint.dataset.bidbotPicker = "";
@@ -216,14 +168,7 @@
         if (!field) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        const explicit = event.composedPath().find(node => node instanceof Element && node.matches("form,[role=form]"));
-        const selected = explicit && layoutOf(explicit, false, Boolean(explicit.id));
-        if (selected) return finish({ layout: selected });
-        for (let root = parent(field); root; root = parent(root)) {
-          const layout = layoutOf(root);
-          if (layout?.anchors.length >= 3) return finish({ layout });
-        }
-        finish({ error: "Select a field in a group with at least three recognizable inputs." });
+        finish({ field });
       }
       const timeout = setTimeout(() => finish({ error: "No field was selected." }), 25000);
       document.addEventListener("click", select, true);
@@ -251,7 +196,16 @@
       deepQuery(root, "h1,h2,h3,legend")[0]?.textContent);
   }
 
-  function applicationRoots(strict, layouts, trained = {}, training = false) {
+  function selectedForm(field) {
+    if (!field?.isConnected || !relevant(field)) return;
+    if (field.form) return field.form;
+    for (let root = parent(field); root; root = parent(root)) {
+      if (root.matches(formSelector) || root.matches("main,[role=main],body") ||
+          describeFields(root).filter(recognizable).length >= 3) return root;
+    }
+  }
+
+  function applicationRoots(strict, trained = {}, training = false) {
     const step = wizardStep();
     const wizard = step && (/\b(?:apply|application)\b/i.test(location.pathname) ||
       deepQuery(document, "h1,h2").some(heading => /\bapplication\b/i.test(heading.textContent || "")));
@@ -275,18 +229,18 @@
         deepQuery(root, "h1,h2,h3,legend,button[type=submit]").some(heading => applyHeading(heading.textContent)) ||
         [...(root.parentElement?.querySelectorAll(":scope > header h2, :scope > h2") || [])].some(heading => applyHeading(heading.textContent)) ||
         (root === document.body && applyHeading(document.title) && identities.includes("firstName") && identities.includes("lastName"));
-      const questions = describeFields(root, fields);
-      const anchors = questions.filter(layoutKey);
-      const supplemental = root.matches("form,[role=form]") &&
-        anchors.length > 0;
-      const learnable = anchors.filter(field => !excluded(field));
-      const known = (learnable.length >= 2 || (supplemental && learnable.some(field => !standardField(field)))) &&
-        learnable.every(field => trainedField(trained, field));
+      const questions = describeFields(root, fields).filter(recognizable);
+      const supplemental = root.matches("form,[role=form]") && questions.length > 0;
+      const learnable = questions.filter(field => !excluded(field));
+      // A new screening question must not hide the previously trained ones in this form.
+      const known = (supplemental && learnable.some(field => field.kind !== "file" &&
+        !standardField(field) && findTrainedField(trained, field))) ||
+        (learnable.length >= 2 && learnable.every(field => findTrainedField(trained, field)));
       return { root, fields, supplemental,
         eligible: known || (training && supplemental) || (email && name && (!strict || resume || application)) ||
           (resume && (email || name || application)) ||
-          (application && root.matches(formSelector) && questions.some(layoutKey)) ||
-          (wizard && root.matches("form,[role=form],main,[role=main]") && fields.some(field => layoutKey(describe(root, field, fields)))) };
+          (application && root.matches(formSelector) && questions.length > 0) ||
+          (wizard && root.matches("form,[role=form],main,[role=main]") && questions.length > 0) };
     });
     const primary = forms.filter(item => item.eligible && item.root.matches(formSelector));
     const selected = primary.length ? [...primary, ...forms.filter(item => !item.eligible && item.supplemental &&
@@ -294,7 +248,7 @@
         (item.root.closest("main,[role=main],[role=dialog]") &&
           item.root.closest("main,[role=main],[role=dialog]") === other.root.closest("main,[role=main],[role=dialog]"))))] :
       forms.filter(item => item.eligible);
-    let roots = [...new Set([...selected.map(item => item.root), ...matchLayouts(layouts).filter(root => !excludedForms.has(root))])];
+    let roots = selected.map(item => item.root);
     const dialogs = roots.filter(root => root.matches(modalSelector) && visible(root));
     if (dialogs.length) roots = roots.filter(root => dialogs.some(dialog => contains(dialog, root)));
     return roots.filter(root => {
@@ -499,8 +453,6 @@
         value: node.getAttribute("value") || node.getAttribute("data-option") })) };
   }
 
-  const trainedField = (trained, field) => trained[trainingKey(field)];
-
   function excluded(field) {
     return excludedAnswer.test([field.label, field.name, field.id, field.section, field.autocomplete]
       .join(" ").replace(/[_-]+/g, " "));
@@ -516,10 +468,9 @@
       const fields = describeFields(root, owned);
       for (const field of fields) field.nodes.forEach(node => seen.add(node));
       const heading = formCaption(root);
-      const identity = root.id || root.getAttribute("name") || heading ||
-        JSON.stringify(fields.map(layoutKey).filter(Boolean).sort());
+      const identity = root.id || root.getAttribute("name") || heading;
       const caption = heading || root.id || root.getAttribute("name") || `Form ${roots.indexOf(root) + 1}`;
-      return fields.map(field => ({ root, field, identity, caption, key: verifiedKey(field) }));
+      return fields.map(field => ({ field, identity, caption, key: verifiedKey(field) }));
     });
     const counts = new Map();
     for (const entry of entries) {
@@ -546,20 +497,33 @@
     return matches.length === 1 ? matches[0] : undefined;
   }
 
-  function captureAnswers(expectedUrl, layouts, trained, training) {
-    if (page() !== expectedUrl) return { error: "The application changed. Read its answers again." };
-    let roots = applicationRoots(true, layouts, trained, training);
-    if (!roots.length && training) roots = applicationRoots(false, [], trained, true);
+  async function captureAnswers({ url, trained, training, pick, picked }) {
+    if (pick) {
+      const result = await pickField();
+      if (result.error) return result;
+      // Recheck the same live input on save. Nothing is persisted across navigation.
+      globalThis.bidbotPickedField = new WeakRef(result.field);
+      picked = true;
+    }
+    if (page() !== url) return { error: "The application changed. Read its answers again." };
+    let roots;
+    if (picked) {
+      const root = selectedForm(globalThis.bidbotPickedField?.deref());
+      if (!root || isUnrelated(root)) return { error: "Choose a visible field in the application form." };
+      roots = [root];
+    } else {
+      roots = applicationRoots(true, trained, training);
+      if (!roots.length && training) roots = applicationRoots(false, trained, true);
+    }
     if (!roots.length) return { needsSelection: true, step: wizardStep() };
     const answers = [];
     const entries = fieldsAcross(roots);
     const fields = [];
-    for (const { field, key, ambiguous, caption, root } of entries) {
+    for (const { field, key, ambiguous, caption } of entries) {
       const element = field.element;
       const blocked = excluded(field);
       const signature = blocked ? null : trainingKey(field);
       const metadata = fieldMetadata(field);
-      const context = trainingContext(field, formCaption(root));
 
       let value;
       if (blocked) {
@@ -587,18 +551,16 @@
         value?.length && value.length <= 4000 && (Array.isArray(value) || !isPlaceholder(value));
       if (training) {
         const previewValue = !blocked && field.kind === "custom" && !value ? clean(element.value) : value;
-        fields.push({ signature, context, field: metadata, formLabel: roots.length > 1 ? caption : "",
+        fields.push({ signature, field: metadata, formLabel: roots.length > 1 ? caption : "",
           value: previewValue?.length ? previewValue : null, saveValue: Boolean(signature && reusableValue), blocked });
       }
       if (!reusableValue) continue;
       if (!key || (ambiguous && !training)) continue;
-      answers.push({ key, context, signature,
+      answers.push({ key, signature,
         label: field.label || field.name || field.id, formLabel: roots.length > 1 ? caption : "", value, metadata,
         reusable: Boolean(field.label) });
     }
-    return { step: wizardStep(), forms: roots.length, fields, layouts: roots.map(root =>
-      layoutOf(root, true, root.matches("form,[role=form]") || Boolean(root.id),
-        entries.filter(entry => entry.root === root).map(entry => entry.field))).filter(Boolean), answers };
+    return { step: wizardStep(), forms: roots.length, fields, answers, picked };
   }
 
   function setNative(element, property, value, events = ["input", "change"]) {
@@ -688,14 +650,14 @@
 
   const pendingUploads = globalThis.bidbotPendingUploads ||= new Map();
 
-  function inspect(strict, layouts, trained) {
-    return { url: page(), step: wizardStep(), hasForm: applicationRoots(strict, layouts, trained).length > 0, links: destinations() };
+  function inspect(strict, trained) {
+    return { url: page(), step: wizardStep(), hasForm: applicationRoots(strict, trained).length > 0, links: destinations() };
   }
 
-  async function fill({ url, step, profile, overrides, learned = {}, verifiedForm = {}, verifiedSite = {}, trained = {}, posting, resume, strict, layouts, uploadToken }) {
+  async function fill({ url, step, profile, overrides, learned = {}, verifiedForm = {}, verifiedSite = {}, trained = {}, resume, strict, uploadToken }) {
     if (page() !== url) return { error: "The page changed. Run autofill again on the application form." };
     if (step?.number !== wizardStep()?.number) return { error: "The application step changed. Run autofill again on this step." };
-    let roots = applicationRoots(strict, layouts, trained);
+    let roots = applicationRoots(strict, trained);
     if (!roots.length) return { error: "No supported application form is visible." };
     const applied = new Set();
     const invalidFields = new Map();
@@ -705,22 +667,18 @@
     let attachment;
     const uploads = [];
     const drafts = new Map();
-    const learnedFields = (layouts || []).flatMap(layout => layout.fields || []);
     for (let pass = 0; pass < 5; pass++) {
-      if (pass) roots = applicationRoots(strict, layouts, trained);
+      if (pass) roots = applicationRoots(strict, trained);
       if (page() !== url || step?.number !== wizardStep()?.number || !roots.some(root => root.isConnected)) {
         return { error: "The form changed after some fields may have been filled. Review the page and run autofill again." };
       }
       let changed = false;
       review = new Map();
-      for (const { field, key: confirmedKey, duplicate, ambiguous, caption, root } of fieldsAcross(roots.filter(root => root.isConnected))) {
+      for (const { field, key: confirmedKey, duplicate, ambiguous, caption } of fieldsAcross(roots.filter(root => root.isConnected))) {
         const element = field.element;
         if (page() !== url) return { error: "The page changed during autofill. Review the page before continuing." };
         if (!element.isConnected || !relevant(element)) continue;
-        const bindings = new Set(learnedFields.filter(saved => saved.profileField && saved.tag === element.localName &&
-          saved.kind === field.kind && normalize(saved.label) === normalize(field.label) &&
-          ((field.name && saved.name === field.name) || (field.id && saved.id === field.id))).map(saved => saved.profileField));
-        const standard = standardField(field) || (bindings.size === 1 ? [...bindings][0] : undefined);
+        const standard = standardField(field);
         const identifier = field.label || element.name || element.id || field.autocomplete || "";
         if (applied.has(element)) continue;
         if (field.kind === "unsupported" || (!identifier && !standard)) {
@@ -744,8 +702,7 @@
         const blocked = excluded(field);
         const verified = !ambiguous && !blocked;
         const formExample = verified && verifiedExample(verifiedForm, confirmedKey, field, duplicate);
-        const training = !blocked && trainedField(trained, field);
-        const context = trainingContext(field, formCaption(root));
+        const training = !blocked && findTrainedField(trained, field);
         const query = field.kind === "custom" && standard === "city" && profile.city;
         if (field.kind === "custom" && !blocked) {
           field.choices = await customChoices(element, query);
@@ -755,13 +712,11 @@
           normalize(field.help), field.kind, options.map(normalize).sort()]);
         const learnedKey = JSON.stringify([duplicate ? confirmedKey : field.label ? normalize(field.label).replace(/[?*:：\s]+$/g, "") : confirmedKey || normalize(identifier),
           normalize(field.help), normalize(field.section), field.kind, options.map(normalize).sort()]);
-        const question = { ...field, options, key, profileField: standard };
+        const question = { ...field, options, key };
         const siteExample = verified && verifiedExample(verifiedSite, confirmedKey, field, duplicate);
         const scoped = ambiguous ? undefined : (verified ? formExample?.value ?? formExample : undefined) ?? overrides[key] ??
           (verified && siteExample ? siteExample.value ?? siteExample : undefined) ?? learned[learnedKey];
-        const learnedAnswer = trainedAnswer(training, context, options, posting);
-        const conflicting = scoped === undefined && learnedAnswer.ambiguous;
-        const approved = scoped ?? learnedAnswer.value;
+        const { value: approved, ambiguous: conflicting } = trainedAnswer(training, options, scoped);
         const storedAnswers = approved === undefined ? {} : { [key]: approved };
         const result = conflicting ? { reason: "Multiple saved answers fit this question. Choose the answer for this application." } :
           ["custom", "select", "radio", "toggle", "multi"].includes(field.kind) && !options.length
@@ -777,9 +732,10 @@
             const signature = !blocked && trainingKey(field);
             const canSave = !ambiguous && Boolean(signature) && !["file", "checkbox"].includes(field.kind) &&
                 (!["custom", "select", "radio", "toggle", "multi"].includes(field.kind) || options.length > 0);
-            review.set(element, { label: identifier || standard, formLabel: roots.length > 1 ? caption : "", key, learnedKey, confirmedKey, options,
+            review.set(element, { label: identifier || standard, formLabel: roots.length > 1 ? caption : "", key, confirmedKey, options,
               reason: result.reason,
-              canSave, signature, context, multiple: field.kind === "multi", field: fieldMetadata(field),
+              needsPreference: Boolean(conflicting || scoped !== undefined),
+              canSave, signature, multiple: field.kind === "multi", field: fieldMetadata(field),
               reusable: Boolean(confirmedKey),
               suggestible: canSave && verified && !conflicting && approved === undefined && !standard });
           }
@@ -820,5 +776,5 @@
     return { step, forms: roots.length, filled, kept, attachment, review: [...review.values(), ...invalidFields.values()], drafts: [...drafts.values()] };
   }
 
-  globalThis.bidbotForm = { inspect, fill, checkUpload, captureAnswers, pickLayout, wizardStep };
+  globalThis.bidbotForm = { inspect, fill, checkUpload, captureAnswers, wizardStep };
 })();

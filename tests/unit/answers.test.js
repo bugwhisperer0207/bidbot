@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../extension/autofill/answers.js";
 
-const { resolve, trainedAnswer } = globalThis.bidbotAnswers;
+const { findTrainedField, resolve, trainedAnswer } = globalThis.bidbotAnswers;
 const question = (label, options, kind = "select") => ({ label, options, kind, key: "question" });
 const profile = { salary: "120000" };
 
@@ -36,15 +36,46 @@ test("dropdown values are interpreted only after matching the question", () => {
     { question: "100000" }).value, "100000");
 });
 
-test("trained answers use the form context and available choices to resolve variants", () => {
-  const entry = { answers: [
-    { value: "Infrastructure", context: { form: "department" } },
-    { value: "Platform", context: { form: "assignment" } }
-  ] };
-  assert.deepEqual(trainedAnswer(entry, { form: "assignment" }), { value: "Platform" });
-  assert.deepEqual(trainedAnswer(entry, {}), { ambiguous: true });
-  assert.deepEqual(trainedAnswer(entry, {}, ["Platform", "Other"]), { value: "Platform" });
-  const disclosure = { answers: [{ value: "Decline", context: {}, posting: "job-one", postingOnly: true }] };
-  assert.deepEqual(trainedAnswer(disclosure, {}, [], "job-one"), { value: "Decline" });
-  assert.deepEqual(trainedAnswer(disclosure, {}, [], "job-two"), { value: "Decline" });
+test("the visible question takes priority over HTML names and the control type selects a value list", () => {
+  const types = { select: ["Infrastructure", "Platform"], text: ["Operations"] };
+  const fields = { "team preference": types, "other": { select: ["Other"] } };
+  const entry = findTrainedField(fields, { name: "other", kind: "select", label: "Team preference?" });
+  assert.equal(entry.types, types);
+  assert.equal(findTrainedField(fields, { name: "candidate[teamPreference]", kind: "select", label: "Choose your team" }).types, types);
+  assert.equal(findTrainedField(fields, { name: "team_preference", kind: "select", label: "What is your previous team?" }), undefined);
+  assert.equal(findTrainedField(fields, { name: "team_preference", kind: "textarea" }), undefined);
+  assert.deepEqual(trainedAnswer(entry), { ambiguous: true });
+  assert.deepEqual(trainedAnswer(entry, ["Platform", "Other"]), { value: "Platform" });
+  assert.deepEqual(trainedAnswer(entry, ["Operations", "Other"]), { value: "Operations" });
+  assert.deepEqual(trainedAnswer(entry, ["Platform", "Operations"], "Old label"), { value: "Platform" });
+  assert.deepEqual(trainedAnswer(entry, ["Platform", "Operations"], "Operations"), { value: "Operations" });
+  assert.deepEqual(trainedAnswer({ ...entry, type: "text" }), { value: "Operations" });
+});
+
+test("reuse single answers across controls and match only an available option on the same question", () => {
+  const questions = { "what is your gender": { radio: ["Male", "Man"], custom: [] } };
+  const lookup = (kind, options) => trainedAnswer(findTrainedField(questions,
+    { kind, name: "random_1", label: "What is YOUR gender? (required)" }), options);
+  assert.deepEqual(lookup("text"), { value: "Male" });
+  assert.deepEqual(lookup("select", ["Female", "Man"]), { value: "Man" });
+  assert.deepEqual(lookup("custom", ["MALE", "Female"]), { value: "MALE" });
+  assert.deepEqual(lookup("radio", ["Man", "Woman"]), { value: "Man" });
+  assert.deepEqual(lookup("radio", ["Woman", "Decline"]), {});
+  assert.deepEqual(lookup("radio", ["Male", "MALE"]), {});
+  assert.deepEqual(lookup("multi", ["Man", "Woman"]), {});
+  assert.deepEqual(trainedAnswer({ question: "what is your gender", type: "radio", types: { text: ["Male"] } },
+    ["Woman", "Man"]), { value: "Man" });
+  assert.deepEqual(trainedAnswer({ question: "unrelated", type: "radio", types: { text: ["Male"] } }, ["Man"]), {});
+  assert.deepEqual(trainedAnswer({ question: "years", type: "number", types: { input: ["Seven", "7"] } }), { value: "7" });
+  assert.deepEqual(trainedAnswer({ question: "start", type: "month", types: { text: ["Two weeks"] } }), {});
+});
+
+test("multiple distinct compatible answers need review, and checkbox combinations stay together", () => {
+  const entry = { question: "team", type: "radio", types: { radio: [], select: ["Data"], text: ["Product"] } };
+  assert.deepEqual(trainedAnswer(entry, ["Data", "Product"]), { ambiguous: true });
+  assert.deepEqual(trainedAnswer(entry, ["Data", "Engineering"]), { value: "Data" });
+  const multi = { question: "tools", type: "multi", types: { multi: [["A", "B"], ["B", "C"]] } };
+  assert.deepEqual(trainedAnswer(multi, ["A", "B"]), { value: ["A", "B"] });
+  assert.deepEqual(trainedAnswer(multi, ["A", "C"]), {});
+  assert.deepEqual(trainedAnswer({ ...multi, type: "text" }), {});
 });
