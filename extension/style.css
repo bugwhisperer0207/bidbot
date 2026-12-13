@@ -1,0 +1,139 @@
+:root {
+  color-scheme: light dark;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  --surface: light-dark(#fff, #1a201e);
+  --border: light-dark(#d6ded9, #47534d);
+  --hint: light-dark(#485b52, #becfc6);
+  --accent: light-dark(#146b5c, #8de0ca);
+  --on-accent: light-dark(#fff, #122920);
+  color: light-dark(#172a22, #e6f4eb);
+  background: light-dark(#f2f6f4, #111916);
+}
+
+body {
+  margin: 0;
+}
+.settings {
+  max-width: 900px;
+  margin: auto;
+  padding: 32px 20px;
+}
+.settings main {
+  display: grid;
+  gap: 20px;
+}
+.settings section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 1.8rem;
+}
+h2 {
+  font-size: 1.2rem;
+}
+h3 {
+  margin-top: 18px;
+  font-size: 1rem;
+}
+a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px 16px;
+}
+label {
+  display: block;
+  margin-bottom: 8px;
+}
+input,
+textarea,
+select,
+button {
+  font: inherit;
+}
+input:not([type="checkbox"]),
+textarea,
+select {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 3px;
+  padding: 7px;
+}
+input,
+textarea,
+select,
+fieldset {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+fieldset {
+  margin: 0 0 10px;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+button {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 11px;
+  cursor: pointer;
+  color: var(--on-accent);
+  background: var(--accent);
+  white-space: nowrap;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button.secondary {
+  color: var(--accent);
+  background: var(--surface);
+  border-color: var(--border);
+}
+.hint {
+  color: var(--hint);
+}
+.status {
+  margin: 10px 0;
+}
+.status:empty,
+[hidden] {
+  display: none !important;
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.list li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.list li:last-child {
+  border-bottom: 0;
+}

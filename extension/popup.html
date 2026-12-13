@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" class="review-popup">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bidbot</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="review.css">
+</head>
+<body class="review-app">
+  <header class="review-header">
+    <div class="review-heading">
+      <div class="review-brand">
+        <h1 id="title">Bidbot</h1>
+        <p id="site" hidden></p>
+      </div>
+      <button id="settings" type="button" class="review-text-button">Settings</button>
+    </div>
+    <div class="review-actions">
+      <button id="fill" type="button">Fill application</button>
+      <button id="full-review" type="button" class="secondary">Open full review</button>
+      <button id="collect-html" type="button" class="secondary">Collect HTML</button>
+      <button id="read-verified" type="button" class="secondary">Review filled answers</button>
+      <button id="refresh-page" type="button" class="secondary">Refresh</button>
+    </div>
+    <p id="application-step" class="hint" hidden></p>
+    <dl id="summary" class="review-summary" aria-label="Autofill results" hidden>
+      <div><dt>Filled</dt><dd id="filled-count">0</dd></div>
+      <div><dt>Kept</dt><dd id="kept-count">0</dd></div>
+      <div class="review-attention"><dt>To review</dt><dd id="review-count">0</dd></div>
+    </dl>
+  </header>
+  <main class="review-main" aria-label="Application results">
+    <p id="status" class="review-notice" role="status"></p>
+    <div id="site-access" class="review-upload" hidden>
+      <button id="request-site-access" type="button" class="secondary">Request access to this site</button>
+    </div>
+    <div id="ai-suggestions" class="review-upload" hidden>
+      <button type="button" id="generate-suggestions" class="secondary">Suggest answers with AI</button>
+      <p id="suggestion-status" role="status" class="review-notice"></p>
+    </div>
+    <section id="verified-review" class="review-section verified-review" hidden></section>
+    <div id="report"></div>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

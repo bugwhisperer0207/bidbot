@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bidbot settings</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="settings">
+  <header>
+    <h1>Bidbot</h1>
+    <p>Press <kbd id="shortcut">Alt+Shift+J</kbd> on a job posting or application form.</p>
+  </header>
+  <main>
+    <section id="ai-settings" hidden>
+      <h2>AI suggestions</h2>
+      <p class="hint">Bidbot can use Chrome’s on-device model. Connect OpenAI below if you want cloud suggestions. Bidbot sends unresolved field descriptions and relevant saved experience facts to the selected provider. Answers require your approval.</p>
+      <button type="button" id="enable-chrome-ai" class="secondary">Enable Chrome’s on-device AI</button>
+      <p id="chrome-ai-status" class="status" role="status"></p>
+      <form id="ai-provider">
+        <div class="grid">
+          <label>OpenAI API key<input name="apiKey" type="password" autocomplete="off" required></label>
+          <label>OpenAI model<input name="model" value="gpt-4.1-mini" required></label>
+        </div>
+        <div class="actions">
+          <button type="submit">Connect OpenAI for this session</button>
+          <button type="button" id="disconnect-ai" class="secondary">Disconnect OpenAI</button>
+        </div>
+        <p id="ai-status" role="status" class="status"></p>
+      </form>
+    </section>
+    <section>
+      <h2>Training database</h2>
+      <p id="training-file-status" class="status" role="status"></p>
+      <div class="actions">
+        <button id="link-training-file" type="button" class="secondary">Link training JSON</button>
+        <button id="restore-training-access" type="button" class="secondary" hidden>Restore file access</button>
+        <button id="edit-training-database" type="button" class="secondary" aria-expanded="false" aria-controls="training-editor">Update the database manually</button>
+      </div>
+      <form id="training-editor" hidden>
+        <label>Find a question<input id="training-search" type="search"></label>
+        <p id="training-editor-status" class="status" role="status"></p>
+        <div class="actions">
+          <button id="save-training-values" type="submit">Save database</button>
+          <button id="close-training-editor" type="button" class="secondary">Close editor</button>
+        </div>
+        <div id="training-entries"></div>
+      </form>
+    </section>
+    <section>
+      <h2>Default resume</h2>
+      <p id="default-resume-name" class="hint">No default resume saved.</p>
+      <p id="active-download-status" class="hint" role="status"></p>
+      <div class="actions">
+        <button id="link-active-download" type="button" class="secondary">Link profile resume in Downloads</button>
+        <button id="allow-active-cleanup" type="button" class="secondary">Allow profile resume cleanup</button>
+      </div>
+      <form id="default-resume">
+        <label>Choose a resume<input required type="file" name="resume" accept=".pdf,.doc,.docx,.rtf,.txt"></label>
+        <button type="submit">Save default resume</button>
+        <p id="default-resume-status" class="status" role="status"></p>
+      </form>
+    </section>
+    <section>
+      <h2>Candidate profile</h2>
+      <form id="profile">
+        <div id="profile-fields" class="grid"></div>
+        <label>Professional summary<textarea name="summary" rows="3"></textarea></label>
+        <div id="history" hidden>
+          <h3>Work history</h3>
+          <ul id="work-history"></ul>
+          <h3>Education</h3>
+          <ul id="education"></ul>
+        </div>
+        <label class="check"><input type="checkbox" name="assumeSalaryUnits"> Treat unspecified salary units as USD per year</label>
+        <h3>Experience answers</h3>
+        <p class="hint">Add a topic and write one verified fact per line in your own voice. Bidbot assembles a draft when a question asks about that topic.</p>
+        <div id="experience"></div>
+        <div class="actions">
+          <button id="add-experience" type="button" class="secondary">Add experience</button>
+          <button type="submit">Save profile</button>
+        </div>
+        <p id="profile-status" class="status" role="status"></p>
+      </form>
+    </section>
+    <section>
+      <h2 id="job-heading">Add a job</h2>
+      <form id="job">
+        <label>Posting URL<input required type="url" name="posting" placeholder="https://…"></label>
+        <label>Application form URL <span class="hint">(optional)</span><input type="url" name="application" placeholder="https://…"></label>
+        <p class="hint">Save the direct form URL if the posting uses an Apply button or redirects to another page.</p>
+        <label>Resume<input required type="file" name="resume" accept=".pdf,.doc,.docx,.rtf,.txt"></label>
+        <p class="hint" id="resume-hint">Choose the resume for this posting. Maximum size is 5 MB.</p>
+        <label>Resume filename in Downloads <span class="hint">(optional)</span><input name="downloadName" placeholder="Tailored resume.pdf"></label>
+        <p class="hint">Link an individual file, or select a resume folder and enter the exact filename. After confirmed upload, Bidbot saves a recovery copy before clearing the source when it has cleanup access.</p>
+        <div class="actions">
+          <button id="link-resume" type="button" class="secondary">Link a Downloads file</button>
+          <button id="link-folder" type="button" class="secondary">Choose resume folder</button>
+          <button id="allow-cleanup" type="button" class="secondary">Allow cleanup access</button>
+        </div>
+        <p class="hint" id="source-status"></p>
+        <div class="actions">
+          <button type="submit">Save job</button>
+          <button type="button" id="cancel" class="secondary" hidden>Cancel edit</button>
+        </div>
+        <p id="job-status" class="status" role="status"></p>
+      </form>
+    </section>
+    <section>
+      <h2>Saved jobs</h2>
+      <ul id="jobs" class="list"></ul>
+    </section>
+    <section>
+      <h2>Archived resumes</h2>
+      <ul id="resume-archive" class="list"></ul>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

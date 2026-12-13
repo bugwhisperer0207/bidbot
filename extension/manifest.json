@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Bidbot Application Autofill",
+  "version": "0.1.0",
+  "description": "Fill a saved job application with your candidate profile and its matching resume.",
+  "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Open Bidbot side panel" },
+  "side_panel": { "default_path": "popup.html" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "commands": {
+    "fill-application": {
+      "suggested_key": { "default": "Alt+Shift+J" },
+      "description": "Fill the current job application"
+    }
+  }
+}
