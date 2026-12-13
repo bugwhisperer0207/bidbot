@@ -1,5 +1,9 @@
-import { applicationTabUrl, findJob, getActiveDownload, getDefaultResume, getLayouts, getLearned, getTrainedFields, hostPattern, importLocalProfile, jobKey, learnAnswer, learnAnswers, listJobs, rememberFields, rememberLayouts, setJobAnswer, webUrl } from "./model.js";
-import { archiveDownload, readDownload } from "./downloads.js";
+import { applicationTabUrl, findJob, hostPattern, jobKey, webUrl } from "./shared/urls.js";
+import { listJobs, setJobAnswer } from "./storage/jobs.js";
+import { importLocalProfile } from "./storage/local-profile.js";
+import { archiveDownload, getActiveDownload, getDefaultResume, readDownload } from "./storage/resumes.js";
+import { getTrainedFields, rememberFields } from "./storage/training.js";
+import { getLayouts, getLearned, learnAnswer, learnAnswers, rememberLayouts } from "./storage/verified.js";
 
 const running = new Set();
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -48,7 +52,7 @@ async function inspect(tabId, expected, previous, requireApplication) {
     if (jobKey(applicationTabUrl(tab)) !== jobKey(expected)) {
       throw new Error("The page redirected or changed. Save the final application URL in Settings, then run autofill there.");
     }
-    await chrome.scripting.executeScript({ target, files: ["answers.js", "form.js"] });
+    await chrome.scripting.executeScript({ target, files: ["autofill/answers.js", "autofill/form.js"] });
     const [{ result, documentId }] = await chrome.scripting.executeScript({
       target, args: [requireApplication, layouts, trained || {}], func: (strict, learned, fields) => globalThis.bidbotForm.inspect(strict, learned, fields)
     });
@@ -68,7 +72,7 @@ async function readVerified(tabId, expected, pick = false, training = false) {
   const url = applicationTabUrl(tab);
   if (expected && expected.url !== url) throw new Error("The application changed. Review its answers again.");
   let target = { tabId };
-  await chrome.scripting.executeScript({ target, files: ["answers.js", "form.js"] });
+  await chrome.scripting.executeScript({ target, files: ["autofill/answers.js", "autofill/form.js"] });
   const [layouts, trained] = await Promise.all([layoutsFor(url), getTrainedFields()]);
   if (expected?.layouts?.length) layouts.unshift(...expected.layouts);
   if (pick) {

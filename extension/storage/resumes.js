@@ -1,4 +1,13 @@
-import { getDownloadFolder, saveResumeArchive } from "./model.js";
+import { useStore } from "./indexed-db.js";
+
+export const getDefaultResume = () => useStore("preferences", "readonly", store => store.get("defaultResume"));
+export const setDefaultResume = resume => useStore("preferences", "readwrite", store => store.put(resume, "defaultResume"));
+export const getActiveDownload = () => useStore("preferences", "readonly", store => store.get("activeDownload"));
+export const setActiveDownload = source => useStore("preferences", "readwrite", store => store.put(source, "activeDownload"));
+export const getDownloadFolder = () => useStore("preferences", "readonly", store => store.get("downloadFolder"));
+export const setDownloadFolder = folder => useStore("preferences", "readwrite", store => store.put(folder, "downloadFolder"));
+export const saveResumeArchive = item => useStore("resumeArchive", "readwrite", store => store.put(item));
+export const listResumeArchive = () => useStore("resumeArchive", "readonly", store => store.getAll());
 
 async function snapshot(file) {
   if (!file.size || file.size > 5 * 1024 * 1024) throw new Error("Choose a resume between 1 byte and 5 MB.");

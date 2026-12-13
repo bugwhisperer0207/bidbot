@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { suggestAnswers } from "../extension/suggestions.js";
+import { suggestAnswers } from "../../extension/ai/suggestions.js";
 
 test("the cloud model only receives field descriptions and approved experience, and only proposes compatible answers", async t => {
   t.mock.method(globalThis, "fetch", async (url, request) => {

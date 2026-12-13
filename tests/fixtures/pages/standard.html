@@ -1,0 +1,91 @@
+<!doctype html>
+<main>
+  <h1>Job application</h1>
+  <form data-ui="application-form">
+    <label>First name<input name="first" required></label>
+    <label>Email<input name="email" type="email" required></label>
+    <label>Street address<input name="street" required></label>
+    <label>Current employer<input name="employer" required></label>
+    <label>School name<input name="school" required></label>
+    <label>Graduation year<input name="graduation" type="number" required></label>
+    <label>Headline<input name="headline" required></label>
+    <label>Summary<textarea name="summary" required></textarea></label>
+    <div data-role="illustrated-input">
+      <span id="resume-label">Resume</span>
+      <label for="resume" id="resume-action">Choose file</label>
+      <input id="resume" name="resume" data-ui="resume" type="file" aria-labelledby="resume-label resume-action" accept=".pdf" required hidden>
+      <p role="status" id="upload-status"></p>
+    </div>
+    <label>Desired annual salary (USD)
+      <select name="salary" required>
+        <option value="">Select</option><option value="band-1">USD 90,000 – 110,000</option>
+        <option value="band-2">USD 110,001 – 130,000</option>
+      </select>
+    </label>
+    <label>What is the expected level of competition?
+      <select name="competition" required>
+        <option value="">Select</option><option value="120000">120000</option><option value="100000">100000</option>
+      </select>
+    </label>
+    <label id="country">Country</label>
+    <button type="button" role="combobox" aria-labelledby="country" aria-expanded="false"
+        aria-required="true" aria-controls="countries">Choose</button>
+    <ul role="listbox" id="countries" hidden>
+      <li role="option">United States</li><li role="option">Canada</li>
+    </ul>
+    <fieldset>
+      <legend>Shift preference</legend>
+      <label><input type="radio" name="shift" value="day" required>Day</label>
+      <label><input type="radio" name="shift" value="night">Night</label>
+    </fieldset>
+    <span id="citizen-label">Are you a US citizen?</span>
+    <fieldset role="radiogroup" aria-labelledby="citizen-label">
+      <div role="radio" aria-checked="false"><label><input aria-hidden="true" style="display:none" type="radio" name="citizen" required value="true">YES</label></div>
+      <div role="radio" aria-checked="false"><label><input aria-hidden="true" style="display:none" type="radio" name="citizen" required value="false">NO</label></div>
+    </fieldset>
+    <span id="contract-label">Are you available for a 6 month contract</span>
+    <fieldset role="radiogroup" aria-labelledby="contract-label">
+      <div role="radio" aria-checked="false"><label><input aria-hidden="true" style="display:none" type="radio" name="contract" required value="true">YES</label></div>
+      <div role="radio" aria-checked="false"><label><input aria-hidden="true" style="display:none" type="radio" name="contract" required value="false">NO</label></div>
+    </fieldset>
+    <label>Describe your experience with JavaScript<textarea name="javascript" required></textarea></label>
+    <label>Describe your experience with Tower, AWX or AAP?<textarea name="tower" required></textarea></label>
+    <label>Please describe your F5 BIG-IP LTM experience?<textarea name="f5" required></textarea></label>
+    <label>How many years of Ansible experience do you have?<textarea name="years" required></textarea></label>
+    <label><input type="checkbox" required>I certify that my answers are accurate</label>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<script>
+  document.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    document.body.dataset.submitted = 'yes';
+  });
+  document.querySelector('[name=salary]').addEventListener('change', () => {
+    setTimeout(() => {
+      if (document.querySelector('[name=city]')) return;
+      const label = document.createElement('label');
+      label.innerHTML = 'City<input name="city" required>';
+      document.querySelector('form').append(label);
+    }, 80);
+  });
+  document.querySelector('[name=resume]').addEventListener('change', event => {
+    if (!location.search.includes('receipt=1')) return;
+    const name = event.target.files[0]?.name;
+    if (name) setTimeout(() => {
+      document.querySelector('#upload-status').textContent = name + ' uploaded successfully';
+    }, 650);
+  });
+  const combo = document.querySelector('[role=combobox]');
+  const list = document.querySelector('[role=listbox]');
+  combo.addEventListener('click', () => {
+    list.hidden = !list.hidden;
+    combo.setAttribute('aria-expanded', String(!list.hidden));
+  });
+  list.addEventListener('click', event => {
+    combo.textContent = event.target.textContent;
+    combo.setAttribute('aria-expanded', 'false');
+    event.target.setAttribute('aria-selected', 'true');
+    list.hidden = true;
+  });
+</script>

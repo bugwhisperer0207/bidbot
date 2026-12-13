@@ -46,6 +46,24 @@ This version uses shared form detection and controls. Coverage across live ATS s
 
 The profile, job mappings, and resumes are stored in your local browser profile. The default resume can be used on a recognized application form even if the job is unsaved. Bidbot uses no external drafting service. An application site can process fields and attachments as soon as they are entered, depending on the site's behavior.
 
+## Project structure
+
+```text
+extension/              Load this folder in Chrome or Edge
+  manifest.json         Permissions and extension entry points
+  background.js         Coordinates browser tabs, autofill, and saves
+  popup.html            Side panel and full review
+  options.html          Settings
+  ui/                   Review and settings code and styles
+  autofill/             Form detection, answer matching, and field updates
+  storage/              Jobs, resumes, training, and verified answers
+  shared/               Application URL handling
+  ai/                   Disabled suggestion providers
+tests/                  Unit tests, Chromium integration tests, and form fixtures
+```
+
+The linked `bidbot-training.json` and optional `extension/local-profile.json` are local data files. Git ignores both.
+
 ## Tests
 
 ```text

@@ -1,5 +1,5 @@
-import { hostPattern, jobKey } from "./model.js";
-import { llmEnabled, suggestAnswers } from "./suggestions.js";
+import { hostPattern, jobKey } from "../shared/urls.js";
+import { llmEnabled, suggestAnswers } from "../ai/suggestions.js";
 
 const source = new URLSearchParams(location.search).get("tab");
 const full = source !== null;

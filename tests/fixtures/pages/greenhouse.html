@@ -1,0 +1,77 @@
+<!doctype html>
+<main>
+  <h1>Senior Data Engineer</h1>
+  <div><h2>Apply for this job</h2></div>
+  <form id="application-form">
+    <input id="first_name" autocomplete="given-name" aria-required="true">
+    <input name="candidate[last_name]" aria-required="true">
+    <input id="preferred_name">
+    <input id="email" autocomplete="email" value="already@example.test" aria-required="true">
+    <input id="phone" type="tel" aria-required="true">
+    <label for="country">Country *</label>
+    <div class="select__control"><input id="country" role="combobox" aria-expanded="false" aria-required="true"></div>
+    <label for="candidate-location">Location (City) *</label>
+    <div class="select__control"><input id="candidate-location" role="combobox" aria-expanded="false" aria-required="true"></div>
+    <button type="button">Attach</button><label for="resume" hidden>Attach</label>
+    <input id="resume" type="file" hidden accept=".pdf">
+    <label for="question_123">LinkedIn Profile *</label><input id="question_123" aria-required="true">
+    <label for="question_124">Do you have seven years of data engineering experience? *</label>
+    <div class="select__control"><input id="question_124" role="combobox" aria-expanded="false" aria-required="true"></div>
+    <fieldset aria-required="true">
+      <legend>Active government clearances. Check all that apply.</legend>
+      <input id="clearance-none" type="checkbox" name="question_125[]" required aria-describedby="clearance-error">
+      <label for="clearance-none">None</label>
+      <input id="clearance-secret" type="checkbox" name="question_125[]" required aria-describedby="clearance-error">
+      <label for="clearance-secret">Secret</label>
+      <input id="clearance-other" type="checkbox" name="question_125[]" required aria-describedby="clearance-error">
+      <label for="clearance-other">Other</label>
+      <div id="clearance-error"></div>
+    </fieldset>
+  </form>
+</main>
+<script>
+  for (const [id, options] of Object.entries({
+    country: ["United States", "Canada"],
+    "candidate-location": ["Seattle, Washington, United States", "Seattle, Ontario, Canada"],
+    question_124: ["Yes", "No"],
+    gender: ["Woman", "Decline"], hispanic_ethnicity: ["Yes", "No"],
+    race: ["Option A", "Decline"], veteran_status: ["Protected veteran", "Decline"]
+  })) {
+    const input = document.getElementById(id);
+    if (!input) continue;
+    const reset = () => {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-controls");
+      document.getElementById(id + "-listbox")?.remove();
+    };
+    const open = () => {
+      reset();
+      const list = document.createElement("div");
+      list.id = id + "-listbox";
+      list.setAttribute("role", "listbox");
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-controls", list.id);
+      const values = id === "candidate-location" && input.value !== "Seattle" ? [] : options;
+      for (const value of values) {
+        const option = document.createElement("div");
+        option.setAttribute("role", "option");
+        option.textContent = value;
+        option.addEventListener("click", () => {
+          const selected = document.createElement("span");
+          selected.className = "select__single-value";
+          selected.textContent = value;
+          input.before(selected);
+          input.value = "";
+          reset();
+        });
+        list.append(option);
+      }
+      input.parentElement.append(list);
+    };
+    input.addEventListener("input", open);
+    input.addEventListener(id === "question_124" ? "keyup" : "keydown", event => {
+      if (event.code === "ArrowDown") open();
+      if (event.key === "Escape") reset();
+    });
+  }
+</script>

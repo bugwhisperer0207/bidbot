@@ -1,0 +1,42 @@
+<!doctype html>
+<main class="ashby-job-posting-right-pane"><div class="ashby-application-form-container">
+  <label for="name">Name</label><input id="name" required>
+  <label for="email">Email</label><input id="email" type="email" required>
+  <label for="resume">Resume</label><div><input id="resume" type="file" required><p role="status" id="receipt"></p></div>
+  <div class="ashby-application-form-field-entry">
+    <label class="_required_test ashby-application-form-question-title" for="travel">Are you open to travel?</label>
+    <div class="ashby-application-form-input-yesno">
+      <button type="button" aria-pressed="false" data-option="yes">Yes</button>
+      <button type="button" aria-pressed="false" data-option="no">No</button>
+      <input type="checkbox" name="travel" hidden>
+    </div>
+  </div>
+  <fieldset class="ashby-application-form-input-checkbox-group">
+    <label class="_required_test ashby-application-form-question-title" for="office">Office Location</label>
+    <input type="checkbox" id="austin"><label for="austin">Austin</label>
+    <input type="checkbox" id="phoenix"><label for="phoenix">Phoenix</label>
+    <input type="checkbox" id="remote"><label for="remote">Remote</label>
+  </fieldset>
+  <fieldset class="ashby-application-form-input-radio-group">
+    <label class="_required_test ashby-application-form-question-title" for="start">When can you start?</label>
+    <input type="radio" name="start" id="week"><label for="week">One week</label>
+    <input type="radio" name="start" id="month"><label for="month">One month</label>
+  </fieldset>
+</div>
+<div class="ashby-application-form-container"><h2>Voluntary survey</h2>
+  <fieldset class="ashby-application-form-input-radio-group">
+    <label class="ashby-application-form-question-title" for="survey">Veteran Status</label>
+    <input type="radio" name="veteran" id="decline-veteran"><label for="decline-veteran">Decline to self-identify</label>
+  </fieldset>
+</div></main>
+<script>
+  for (const button of document.querySelectorAll("[data-option]")) button.addEventListener("click", () => {
+    for (const choice of button.parentElement.querySelectorAll("button")) choice.setAttribute("aria-pressed", String(choice === button));
+  });
+  document.querySelector("#resume").addEventListener("change", event => {
+    const name = event.target.files[0]?.name;
+    if (name && location.search.includes("receipt=1")) {
+      document.querySelector("#receipt").textContent = name + " uploaded successfully";
+    }
+  });
+</script>

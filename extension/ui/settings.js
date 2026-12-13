@@ -1,7 +1,10 @@
-import { findJob, getActiveDownload, getDefaultResume, getDownloadFolder, importLocalProfile, jobKey, listJobs, listResumeArchive,
-  getTrainingFile, linkTrainingFile, readTrainingDatabase, removeJob, saveJob, setActiveDownload, setDefaultResume,
-  setDownloadFolder, updateTrainingValues, webUrl } from "./model.js";
-import { llmEnabled, openAiOrigin } from "./suggestions.js";
+import { llmEnabled, openAiOrigin } from "../ai/suggestions.js";
+import { findJob, jobKey, webUrl } from "../shared/urls.js";
+import { listJobs, removeJob, saveJob } from "../storage/jobs.js";
+import { importLocalProfile } from "../storage/local-profile.js";
+import { getActiveDownload, getDefaultResume, getDownloadFolder, listResumeArchive,
+  setActiveDownload, setDefaultResume, setDownloadFolder } from "../storage/resumes.js";
+import { getTrainingFile, linkTrainingFile, readTrainingDatabase, updateTrainingValues } from "../storage/training.js";
 
 if (llmEnabled) {
   document.querySelector("#ai-settings").hidden = false;
