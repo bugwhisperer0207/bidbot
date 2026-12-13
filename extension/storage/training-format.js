@@ -1,6 +1,6 @@
 import "../autofill/answers.js";
 
-const { answerValue, normalizeQuestion, normalize } = globalThis.bidbotAnswers;
+const { answerValue, normalizeQuestion, normalize, canonicalType } = globalThis.bidbotAnswers;
 const invalid = () => new Error("Choose a Bidbot training JSON file or an empty file.");
 const isObject = value => value && typeof value === "object" && !Array.isArray(value);
 
@@ -8,7 +8,7 @@ const isObject = value => value && typeof value === "object" && !Array.isArray(v
 export function addTrainingValue(questions, question, type, value) {
   if (typeof question !== "string" || typeof type !== "string") throw invalid();
   question = normalizeQuestion(question);
-  type = normalize(type);
+  type = canonicalType(normalize(type));
   if (!question || !type || (value !== null && typeof value !== "string" &&
       !(Array.isArray(value) && value.every(choice => typeof choice === "string")))) throw invalid();
   if (!Object.hasOwn(questions, question)) {

@@ -40,6 +40,15 @@ test("version 2 rows group by question, then type, keeping distinct answers and 
   assert.equal(serializeTraining(parseTraining(migrated)), migrated);
 });
 
+test("old select and DOM select-one answers share one list, with multiselect sets kept separate", () => {
+  const data = { version: 3, questions: {
+    team: { select: ["Support"], "select-one": ["Operations", "Support"], "select-multiple": [["Support", "QA"]] }
+  } };
+  const questions = parseTraining(JSON.stringify(data));
+  assert.deepEqual(JSON.parse(serializeTraining(questions)).questions.team,
+    { "select-one": ["Support", "Operations"], "select-multiple": [["Support", "QA"]] });
+});
+
 test("reject malformed nested values and handle special question keys as data", () => {
   for (const questions of [[], { team: "text" }, { team: { radio: "Yes" } }, { team: { text: [{}] } }]) {
     assert.throws(() => parseTraining(JSON.stringify({ version: 3, questions })), /training JSON/);

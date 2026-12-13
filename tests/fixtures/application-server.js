@@ -9,6 +9,10 @@ const ashby = readPage("ashby");
 export function createApplicationServer() {
   return createServer((request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
+    if (request.url === "/native-controls") {
+      response.end(readPage("native-controls"));
+      return;
+    }
     if (request.url === "/picker") {
       response.end(`<!doctype html><main>
         <label>Primary discipline<input name="q1"></label>

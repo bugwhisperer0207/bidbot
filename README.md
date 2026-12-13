@@ -14,7 +14,13 @@ When the application is hosted on a different site, open Bidbot and select **All
 
 ## How matching works
 
-Bidbot uses the visible question, help text, and choice labels to interpret a field. It recognizes common profile fields and salary questions in English. It handles standard text and number fields, native dropdowns, labeled radio groups, some ARIA dropdowns, and standard resume inputs. It preserves fields that already contain a value and checks for conditional fields revealed by its changes.
+Bidbot uses the visible question, help text, and choice labels to interpret a field. It recognizes common profile fields and salary questions in English. It checks for conditional fields revealed by its changes.
+
+Supported controls include text, email, telephone, URL, search, number, range, color, date and time inputs, textareas, editable text regions, datalist inputs, single and multiple selects, radio buttons, checkboxes, and resume file inputs. Bidbot also recognizes common ARIA comboboxes, listboxes, radio groups, switches and grouped toggle buttons. Custom widgets need accessible labels and controls that respond to the browser events Bidbot sends.
+
+For a single select, Bidbot skips prompts such as “-- Select One --”, checks the visible labels and can match a unique option value. It retries briefly when options load late. A saved answer can replace the browser's implicit first option. Bidbot preserves explicit preselection and existing user edits. For multiple selects, all saved choices must match. Disabled choices are skipped. A missing or ambiguous choice goes to review.
+
+Hidden data, passwords, one-time codes, and action buttons are excluded. Leave consent and certification decisions to the applicant. For an ordinary standalone checkbox, **Collect HTML** can remember a checked answer. An untouched, unchecked box supplies no answer.
 
 Bidbot scans controls in the page and in open shadow roots. If a page contains several application forms, **Fill application** handles all recognized forms in one pass. Fill the fields you want Bidbot to remember, then select **Collect HTML**. Check the field details and current values in the preview, then select **Add to database**. Use **Select a form field** if Bidbot needs help finding the application.
 
@@ -26,7 +32,7 @@ For a multi-page application, fill the current page and select **Collect HTML �
 
 To use a project file for **Collect HTML** training, open **Settings → Training database → Link training JSON** and save `bidbot-training.json` in the project root. Bidbot copies existing browser training into the linked file on first setup, then reads and writes the file directly. On another browser profile, select the existing file to load those answers. If Chrome revokes file access, use **Restore file access** in Settings.
 
-Version 3 groups saved answers by question, then by control type. Each array holds distinct answers for that type. An empty array marks a recognized field with no answer. A checkbox group uses a nested array so selections stay together. Bidbot reads version 1 and 2 databases and converts them on the next save.
+Version 3 groups saved answers by question, then by control type. Each array holds distinct answers for that type. An empty array marks a recognized field with no answer. Native dropdowns use `select-one`. Bidbot reads previous `select` entries and combines them under `select-one` on the next save. A multiple select or checkbox group uses a nested array so selections stay together. Bidbot reads version 1 and 2 databases and converts them on the next save.
 
 ```json
 {
@@ -36,8 +42,11 @@ Version 3 groups saved answers by question, then by control type. Each array hol
       "radio": ["Male", "Man"],
       "text": ["Male"]
     },
+    "preferred schedule": {
+      "select-one": ["Late"]
+    },
     "office locations": {
-      "multi": [["Seattle", "London"]]
+      "select-multiple": [["Seattle", "London"]]
     }
   }
 }

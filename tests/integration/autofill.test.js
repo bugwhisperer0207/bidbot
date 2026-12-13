@@ -696,6 +696,32 @@ test("Chromium trains unfamiliar forms, verifies answers, and fills saved applic
     return db.questions["what is your gender"];
   }), { text: ["Male"], radio: ["Man", "Male"] });
 
+  await posting.goto(`${origin}/native-controls`);
+  await popup.reload();
+  await posting.locator("[name=origin]").selectOption("0");
+  await posting.locator("[name=schedule]").selectOption("Late");
+  await posting.locator("[name=teams]").selectOption(["b", "c"]);
+  await collectHtml.click();
+  await verifiedList.filter({ hasText: /Recruiting source.*type=select-one.*Current value: Job board/ }).waitFor();
+  await verifiedList.filter({ hasText: /Teams of interest.*type=select-multiple.*Engineering.*Support/ }).waitFor();
+  await addToDatabase.click();
+  await popup.getByText(/Saved 3 new answers for matching fields/).waitFor();
+  assert.deepEqual(await settings.evaluate(async () => {
+    const { getTrainingFile } = await import("./storage/training.js");
+    const db = JSON.parse(await (await (await getTrainingFile()).getFile()).text());
+    return [db.questions["recruiting source"], db.questions["teams of interest"]];
+  }), [{ "select-one": ["Job board"] }, { "select-multiple": [["Engineering", "Support"]] }]);
+  await posting.reload();
+  await popup.reload();
+  await fillApplication.click();
+  await popup.locator("#filled-count").getByText("3", { exact: true }).waitFor();
+  assert.deepEqual(await posting.evaluate(() => [...new FormData(document.querySelector("form"))]),
+    [["origin", "0"], ["schedule", "Late"], ["teams", "b"], ["teams", "c"]]);
+  assert.deepEqual(await posting.evaluate(() => changes),
+    ["origin-input", "origin-change", "schedule-input", "schedule-change", "teams-input", "teams-change"]);
+  await filled.click();
+  await popup.getByText("All filled answers on this page are already verified.").waitFor();
+
   const nextPosting = await context.newPage();
   await nextPosting.goto(`${origin}/apply/next-tab`);
   const nextTabId = await worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, nextPosting.url());

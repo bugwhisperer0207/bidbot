@@ -2,10 +2,13 @@
   const normalize = value => String(value ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
   const optionText = value => normalize(value).replace(/^(?:please )?(?:select|choose)(?: an? (?:option|answer))?[. …]*$/, "");
 
-  function selectOption(options, answer) {
+  function selectOption(options, answer, codes = []) {
     if (!normalize(answer)) return null;
     const matches = options.filter(option => optionText(option) === normalize(answer));
-    return matches.length === 1 ? matches[0] : null;
+    if (matches.length) return matches.length === 1 ? matches[0] : null;
+    const byValue = options.filter((_, index) => normalize(codes[index]) === normalize(answer));
+    if (byValue.length !== 1) return null;
+    return options.filter(option => normalize(option) === normalize(byValue[0])).length === 1 ? byValue[0] : null;
   }
 
   function salaryOption(options, amount) {
@@ -63,7 +66,11 @@
   const questionLabel = value => normalize(value).replace(/^[*\s]+|[?*:：\s]+$/g, "")
     .replace(/\s*\((?:required|optional)\)$/, "");
   const normalizeQuestion = value => questionLabel(value).replace(/[?*:：\s]+$/g, "").replace(/[‘’]/g, "'");
+  const canonicalType = type => type === "select" ? "select-one" : type;
+  const multipleType = type => type === "multi" || type === "select-multiple";
   function trainingType(field) {
+    if (field.kind === "select") return "select-one";
+    if (field.kind === "multi" && field.type === "select-multiple") return field.type;
     return field.kind === "text" ? field.type || "text" : field.kind;
   }
 
@@ -85,7 +92,7 @@
     if (/\?|^(?:are|can|could|do|have|how|what|would)\b/i.test(field.label || "")) return;
     const names = [normalizeQuestion(field.name), identity(field.name).replace(/-/g, " ")];
     const name = names.find(name => name && Object.hasOwn(questions, name) &&
-      Object.hasOwn(questions[name], type) && (!field.label ||
+      Object.keys(questions[name]).some(saved => canonicalType(saved) === type) && (!field.label ||
         name.split(/\W+/).some(word => word.length > 2 && question.split(/\W+/).includes(word))));
     if (name) return { question: name, type, types: questions[name] };
   }
@@ -100,52 +107,55 @@
     return text;
   }
 
-  function matchingValues({ question, type }, values, options) {
+  function matchingValues({ question, type }, values, options, codes) {
     const matches = new Map();
     for (const value of values) {
       if (Array.isArray(value)) {
-        if (type !== "multi" || !value.length) continue;
-        const selected = options.length ? value.map(choice => selectOption(options, choice)) : value;
+        if (!multipleType(type) || !value.length) continue;
+        const selected = options.length ? value.map(choice => selectOption(options, choice, codes)) : value;
         if (selected.every(Boolean)) matches.set(answerValue(selected), selected);
         continue;
       }
-      if (type === "multi" || !normalize(value)) continue;
+      if (multipleType(type) || !normalize(value)) continue;
       if (type === "number" && !/^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(value)) continue;
       if (type === "month" && !/^\d{4,}-(?:0[1-9]|1[0-2])$/.test(value)) continue;
       const meaning = optionMeaning(question, value);
       let selected = value;
       if (options.length) {
-        selected = selectOption(options, value);
+        selected = selectOption(options, value, codes);
         if (!selected) {
           const equivalents = options.filter(option => optionMeaning(question, option) === meaning);
           if (equivalents.length !== 1) continue;
           selected = equivalents[0];
         }
       }
-      if (!matches.has(meaning)) matches.set(meaning, selected);
+      const key = options.length ? optionMeaning(question, selected) : meaning;
+      if (!matches.has(key)) matches.set(key, selected);
     }
     if (matches.size > 1) return { ambiguous: true };
     return matches.size ? { value: matches.values().next().value } : {};
   }
 
   const singleValueTypes = new Set(["text", "input", "textarea", "email", "tel", "url", "number", "month",
-    "radio", "toggle", "select", "custom"]);
+    "date", "time", "datetime-local", "week", "search", "contenteditable", "radio", "toggle", "select-one", "custom"]);
 
-  function trainedAnswer(entry, options = [], preferred) {
+  function trainedAnswer(entry, options = [], preferred, codes = []) {
     if (!entry) return preferred === undefined ? {} : { value: preferred };
     if (preferred !== undefined) {
-      const scoped = matchingValues(entry, [preferred], options);
+      const scoped = matchingValues(entry, [preferred], options, codes);
       if (scoped.value !== undefined) return scoped;
     }
-    const { type, types } = entry;
-    const sameType = Object.hasOwn(types, type) ? types[type] : [];
-    const direct = matchingValues(entry, sameType, options);
-    if (direct.value !== undefined || direct.ambiguous || !singleValueTypes.has(type)) return direct;
-
-    // A saved set of checkboxes is one answer, never a list of single-choice alternatives.
-    const alternatives = Object.entries(types).flatMap(([other, values]) =>
-      other !== type && singleValueTypes.has(other) ? values : []);
-    return matchingValues(entry, alternatives, options);
+    const type = canonicalType(entry.type);
+    const direct = [];
+    const alternatives = [];
+    for (const [savedType, values] of Object.entries(entry.types)) {
+      const other = canonicalType(savedType);
+      if (type === other) direct.push(...values);
+      else if ((singleValueTypes.has(type) && singleValueTypes.has(other)) ||
+          (multipleType(type) && multipleType(other))) alternatives.push(...values);
+    }
+    const match = matchingValues(entry, direct, options, codes);
+    return match.value !== undefined || match.ambiguous ? match : matchingValues(entry, alternatives, options, codes);
   }
 
   const answerValue = value => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
@@ -193,7 +203,7 @@
       }
       if (value === undefined || value === null || !normalize(value)) return { reason: "No saved answer." };
       if (!choices) return { value: String(value), draft };
-      const option = selectOption(question.options, value);
+      const option = selectOption(question.options, value, question.codes);
       return option ? { value: option, draft } : { reason: "No unique option matches the saved answer." };
     }
 
@@ -202,10 +212,11 @@
         ? { resume: true }
         : { reason: "Choose the requested file manually." };
     }
-    if (question.kind === "checkbox" || /\b(?:certify|attest|agree|consent|acknowledge)\b/.test(label)) {
+    if (/\b(?:certify|attest|agree|consent|acknowledge)\b/.test(label)) {
       return { reason: "Review and answer this question directly." };
     }
     if (Object.hasOwn(overrides, question.key)) return answer(exact);
+    if (question.kind === "checkbox") return { reason: "Review and answer this question directly." };
 
     const name = standardField(question);
     if (name) {
@@ -307,5 +318,5 @@
   }
 
   globalThis.bidbotAnswers = { normalize, resolve, salaryOption, standardField, resumeIdentity,
-    normalizeQuestion, trainingKey, findTrainedField, trainedAnswer, answerValue };
+    normalizeQuestion, canonicalType, trainingKey, findTrainedField, trainedAnswer, answerValue };
 })();

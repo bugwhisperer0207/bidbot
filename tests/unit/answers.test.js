@@ -70,6 +70,19 @@ test("reuse single answers across controls and match only an available option on
   assert.deepEqual(trainedAnswer({ question: "start", type: "month", types: { text: ["Two weeks"] } }), {});
 });
 
+test("single-select accepts legacy values, prioritizes unique labels and rejects ambiguous codes", () => {
+  const field = { kind: "select", type: "select-one", label: "Region" };
+  const entry = findTrainedField({ region: { select: ["WA"], radio: ["Other"] } }, field);
+  assert.equal(entry.type, "select-one");
+  assert.deepEqual(trainedAnswer(entry, ["Washington", "Other"], undefined, ["WA", "other"]), { value: "Washington" });
+  assert.deepEqual(trainedAnswer(entry, ["WA", "Other"], undefined, ["a", "WA"]), { value: "WA" });
+  assert.deepEqual(trainedAnswer(entry, ["West", "East"], undefined, ["WA", "WA"]), {});
+  assert.deepEqual(trainedAnswer(entry, ["West", "West"], undefined, ["WA", "EA"]), {});
+  assert.deepEqual(trainedAnswer({ ...entry, type: "select-multiple" }, ["WA"]), {});
+  assert.deepEqual(trainedAnswer({ ...entry, type: "select-multiple", types: { multi: [["West", "East"]] } },
+    ["West", "East"]), { value: ["West", "East"] });
+});
+
 test("multiple distinct compatible answers need review, and checkbox combinations stay together", () => {
   const entry = { question: "team", type: "radio", types: { radio: [], select: ["Data"], text: ["Product"] } };
   assert.deepEqual(trainedAnswer(entry, ["Data", "Product"]), { ambiguous: true });

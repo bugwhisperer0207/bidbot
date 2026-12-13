@@ -1,0 +1,31 @@
+<!doctype html>
+<form id="application-form">
+  <label>Recruiting source
+    <select name="origin" required>
+      <option value="-1">-- Select One --</option>
+      <optgroup label="Online">
+        <option value="old" disabled>Job board</option>
+        <option value="0">Job board</option>
+        <option value="1">Other</option>
+      </optgroup>
+    </select>
+  </label>
+  <div role="combobox">
+    <label>Preferred schedule
+      <select name="schedule"><option>Early</option><option>Late</option></select>
+    </label>
+  </div>
+  <label>Teams of interest
+    <select name="teams" multiple>
+      <option value="a">Finance</option>
+      <option value="b">Support</option>
+      <option value="c">Engineering</option>
+    </select>
+  </label>
+</form>
+<script>
+  window.changes = [];
+  for (const event of ["input", "change"]) {
+    document.querySelector("form").addEventListener(event, e => changes.push(e.target.name + "-" + e.type));
+  }
+</script>

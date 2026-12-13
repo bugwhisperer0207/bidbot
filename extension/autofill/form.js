@@ -1,11 +1,19 @@
 (() => {
   const { normalize, resolve, standardField, resumeIdentity, trainingKey, findTrainedField, trainedAnswer } = globalThis.bidbotAnswers;
-  const selector = "input, textarea, select, [role=combobox], button[aria-haspopup=listbox]";
-  const customSelector = "[role=combobox], button[aria-haspopup=listbox]";
-  const ignored = new Set(["button", "submit", "reset", "image", "hidden", "password", "search"]);
+  const customSelector = "[role=combobox], [aria-haspopup=listbox]";
+  const editorSelector = '[contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
+  const ariaChoiceSelector = "[role=radiogroup], [role=listbox], [role=checkbox], [role=switch]";
+  const buttonChoiceSelector = 'button[type=button][aria-pressed], [role=button][aria-pressed], [role=radio]';
+  const selector = ["input", "textarea", "select", customSelector, editorSelector, ariaChoiceSelector, buttonChoiceSelector].join(", ");
+  const ignored = new Set(["button", "submit", "reset", "image", "hidden", "password"]);
+  const inputTypes = new Set(["text", "email", "tel", "url", "search", "number", "month", "date", "datetime-local",
+    "week", "time", "range", "color", "textarea"]);
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const clean = text => (text || "").replace(/\s+/g, " ").trim();
-  const isPlaceholder = text => /^(?:(?:please )?(?:select|choose)(?:\s+(?:an?\s+)?[^.?!]+)?|[-–—\s]+)[. …]*$/i.test(clean(text));
+  const isPlaceholder = text => {
+    const label = clean(text).replace(/^[\s\[(\-–—*]+|[\s\])\-–—*.…:]+$/g, "");
+    return !label || /^(?:please )?(?:(?:select|choose|pick)(?:\s+[^.?!]+)?|make a selection|no selection)$/i.test(label);
+  };
   const parent = element => element.parentElement || element.getRootNode()?.host;
   function deepQuery(root, query) {
     if (!root) return [];
@@ -43,7 +51,9 @@
     return copy.textContent;
   };
   function labelFor(element) {
-    const direct = refs(element, "aria-labelledby") || element.getAttribute("aria-label") ||
+    const labelled = (element.getAttribute("aria-labelledby") || "").split(/\s+/)
+      .map(id => id && findId(element, id)).filter(node => node && node !== element).map(labelText).join(" ");
+    const direct = labelled || element.getAttribute("aria-label") ||
       [...(element.labels || [])].map(labelText).join(" ");
     if (direct) return clean(direct);
     for (let host = element.getRootNode()?.host; host && host !== document.body; host = host.getRootNode()?.host) {
@@ -60,7 +70,12 @@
         if (caption) return caption;
       }
     }
-    return clean(element.getAttribute("placeholder"));
+    const group = element.closest("fieldset,[role=group]");
+    if (group && deepQuery(group, selector).length === 1) {
+      const legend = group.querySelector(":scope > legend");
+      if (legend) return clean(labelText(legend));
+    }
+    return clean(element.getAttribute("placeholder") || element.getAttribute("aria-placeholder"));
   }
   const workableResume = element => element.matches('input[type=file][data-ui=resume]') &&
     element.closest('form[data-ui="application-form"]');
@@ -85,8 +100,10 @@
     visible(radioSurface(element)) && !radioSurface(element).matches('[aria-disabled="true"]') &&
     radioSurface(element).closest('[role="radiogroup"], fieldset');
   const relevant = element => (!ignored.has(element.type) ||
-    (element.type === "button" && element.matches(customSelector))) &&
-    !element.matches(":disabled,[aria-disabled=true],[readonly]") &&
+    (element.type === "button" && element.matches([customSelector, buttonChoiceSelector, "[role=checkbox],[role=switch]"].join(",")))) &&
+    !element.matches(":disabled,[aria-disabled=true],[readonly],[aria-readonly=true]") &&
+    !element.closest('[role=search],search,[role=searchbox],datalist') &&
+    !/(?:^|\s)(?:current-password|new-password|one-time-code|cc-\S+)(?:\s|$)/i.test(element.autocomplete || "") &&
     !/captcha/i.test(`${element.id} ${element.getAttribute("name") || ""}`) &&
     (visible(element) || hasRadioSurface(element) ||
       (["radio", "checkbox"].includes(element.type) && [...element.labels].some(visible)) ||
@@ -100,10 +117,22 @@
       ? [...new Set([...descendants, ...[...root.elements].filter(element => element.matches(selector))])]
         .filter(element => !element.form || element.form === root)
       : descendants;
-    return elements.filter(element =>
-      relevant(element) && (!element.closest("[role=combobox]") ||
-        element === element.closest("[role=combobox]"))
-    );
+    return elements.filter(element => {
+      if (!relevant(element)) return false;
+      if (element.matches("select")) return true;
+      if (element.matches(buttonChoiceSelector) && !element.matches("input")) {
+        if (ashbyGroup(element) || element.closest('[role=radiogroup],[role=listbox],a[href]') ||
+            element.querySelector("input") || !element.closest("fieldset,[role=group]")) return false;
+      }
+      if (element.matches(customSelector) && [...element.querySelectorAll("select")].some(relevant)) return false;
+      const combo = element.closest("[role=combobox]");
+      if (combo && combo !== element) return false;
+      if (element.matches(ariaChoiceSelector) && element.querySelector("input:not([type=hidden]),select")) return false;
+      if (element.matches("[role=listbox]") && element.id && deepQuery(root, customSelector).some(control =>
+        [control.getAttribute("aria-controls"), control.getAttribute("aria-owns")].some(ids =>
+          ids?.split(/\s+/).includes(element.id)))) return false;
+      return !element.matches(editorSelector) || (element.isContentEditable && !element.parentElement?.isContentEditable);
+    });
   }
 
   function wizardStep() {
@@ -139,7 +168,7 @@
 
   function recognizable(field) {
     if (field.kind === "file") return isResume(field.element);
-    return !["checkbox", "unsupported"].includes(field.kind) && Boolean(standardField(field) || trainingKey(field));
+    return field.kind !== "unsupported" && Boolean(standardField(field) || trainingKey(field));
   }
 
   function pickField() {
@@ -234,7 +263,7 @@
       const learnable = questions.filter(field => !excluded(field));
       // A new screening question must not hide the previously trained ones in this form.
       const known = (supplemental && learnable.some(field => field.kind !== "file" &&
-        !standardField(field) && findTrainedField(trained, field))) ||
+        (!standardField(field) || field.kind === "select") && findTrainedField(trained, field))) ||
         (learnable.length >= 2 && learnable.every(field => findTrainedField(trained, field)));
       return { root, fields, supplemental,
         eligible: known || (training && supplemental) || (email && name && (!strict || resume || application)) ||
@@ -303,6 +332,21 @@
     return { label: "", nodes, choices, group };
   }
 
+  function nativeOptions(element) {
+    return [...element.options].filter(option => option.value && !option.matches(":disabled") &&
+      !option.closest("[hidden],[aria-hidden=true],optgroup[disabled]"))
+      .map(node => ({ node, text: clean(node.label) || clean(node.textContent) || clean(node.value) }))
+      .filter(choice => !isPlaceholder(choice.text));
+  }
+
+  function ariaOptions(root, role) {
+    return [...root.querySelectorAll("[role=" + role + "]")]
+      .filter(node => visible(node) && !node.matches(":disabled,[aria-disabled=true]") &&
+        !node.closest("a[href],button:not([type=button])"))
+      .map(node => ({ node, text: clean(refs(node, "aria-labelledby") || node.getAttribute("aria-label") || node.innerText) }))
+      .filter(choice => choice.text && !isPlaceholder(choice.text));
+  }
+
   function describe(root, element, fields = fieldsIn(root)) {
     let label = labelFor(element);
     let kind = ["number", "month"].includes(element.type) ? element.type :
@@ -322,24 +366,38 @@
         visible(node) && !node.disabled && (!node.form || node.type === "button")) : nodes;
       choices = controls.map(node => ({ text: yesno ? clean(node.textContent) : labelFor(node), node })).filter(choice => choice.text);
     } else if (element.matches("select")) {
-      kind = element.multiple ? "unsupported" : "select";
-      choices = [...element.options].filter(option => option.value && !option.matches(":disabled,[hidden]") &&
-        !isPlaceholder(option.label))
-        .map(option => ({ text: clean(option.label), node: option }));
-    } else if (element.matches(customSelector)) {
+      kind = element.multiple ? "multi" : "select";
+      choices = nativeOptions(element);
+    } else if (element.matches("[role=radiogroup],[role=listbox]")) {
+      const radio = element.matches("[role=radiogroup]");
+      kind = radio ? "radio" : element.getAttribute("aria-multiselectable") === "true" ? "multi" : "select";
+      choices = ariaOptions(element, radio ? "radio" : "option");
+      label ||= clean(element.querySelector(":scope > legend")?.textContent);
+    } else if (element.matches(buttonChoiceSelector) && !element.matches("input")) {
+      const group = element.closest("fieldset,[role=group]");
+      nodes = fields.filter(node => node.matches(buttonChoiceSelector) && !node.matches("input") &&
+        node.closest("fieldset,[role=group]") === group);
+      label = clean(refs(group, "aria-labelledby") || group.getAttribute("aria-label") ||
+        group.querySelector(":scope > legend")?.textContent);
+      choices = nodes.map(node => ({ node, text: clean(node.getAttribute("aria-label") || node.innerText) }));
+      const binary = choices.length === 2 && choices.every(choice => /^(yes|no)$/i.test(choice.text));
+      kind = !label || choices.some(choice => !choice.text) ? "unsupported" :
+        element.matches("[role=radio]") ? "radio" : binary ? "toggle" : "multi";
+    } else if (element.matches(customSelector) && !element.list) {
       kind = "custom";
     } else if (element.type === "radio") {
       kind = "radio";
       ({ label, nodes, choices, group: radioGroup } = radioDetails(root, element, fields));
-    } else if (element.type === "checkbox") {
+    } else if (element.type === "checkbox" || element.matches("[role=checkbox],[role=switch]")) {
       kind = "checkbox";
+      label ||= clean(element.innerText);
       const group = element.closest('fieldset,[role="group"]');
       const prompt = group && clean(refs(group, "aria-labelledby") || group.getAttribute("aria-label") ||
         group.querySelector(":scope > legend")?.textContent);
-      if (prompt && element.name) {
-        const siblings = fields.filter(node => node.type === "checkbox" && node.name === element.name &&
-          node.form === element.form && node.closest('fieldset,[role="group"]') === group);
-        const options = siblings.map(node => ({ node, text: labelFor(node) }));
+      if (prompt) {
+        const siblings = fields.filter(node => (node.type === "checkbox" || node.matches("[role=checkbox]")) &&
+          node.name === element.name && node.form === element.form && node.closest('fieldset,[role="group"]') === group);
+        const options = siblings.map(node => ({ node, text: labelFor(node) || clean(node.innerText) }));
         if (options.length > 1 && options.every(option => option.text) &&
             new Set(options.map(option => normalize(option.text))).size === options.length) {
           kind = "multi";
@@ -351,7 +409,9 @@
     } else if (element.type === "file") {
       kind = "file";
       label = resumeLabel(element);
-    } else if (!["text", "email", "tel", "url", "number", "month", "textarea"].includes(element.type)) {
+    } else if (element.isContentEditable) {
+      kind = "contenteditable";
+    } else if (!inputTypes.has(element.type)) {
       kind = "unsupported";
     }
 
@@ -396,10 +456,7 @@
         .filter(Boolean).flatMap(value => value.split(/\s+/));
       const lists = [...new Set(ids.map(id => findId(element, id)).filter(visible))];
       const list = lists.length === 1 && lists[0].getAttribute("role") === "listbox" ? lists[0] : null;
-      const choices = [...(list?.querySelectorAll("[role=option]") || [])]
-        .filter(option => visible(option) && option.getAttribute("aria-disabled") !== "true" &&
-          !option.closest("a[href], button:not([type=button])"))
-        .map(option => ({ node: option, text: clean(option.getAttribute("aria-label") || option.innerText) }));
+      const choices = list ? ariaOptions(list, "option") : [];
       if (choices.length) return choices;
       await wait(50);
     }
@@ -415,24 +472,51 @@
     }
   }
 
+  function selected(node) {
+    return node.selected || node.checked || node.matches('[aria-selected=true],[aria-checked=true],[aria-pressed=true]') ||
+      radioSurface(node)?.getAttribute("aria-checked") === "true";
+  }
+
+  // Preview, replay and post-fill validation must read the same displayed answer.
   function current(field) {
-    if (field.kind === "toggle") return field.choices.some(({ node }) => node.getAttribute("aria-pressed") === "true");
-    if (field.kind === "multi") return field.choices.some(({ node }) => node.checked);
-    if (field.kind === "radio") return field.nodes.some(node => node.checked || radioSurface(node)?.getAttribute("aria-checked") === "true");
-    if (field.kind === "checkbox") return field.element.checked;
-    if (field.kind === "file") return field.element.files[0]?.name;
-    if (field.kind === "custom") {
-      const element = field.element;
+    const { element, kind, choices } = field;
+    if (kind === "multi") {
+      const values = choices.filter(({ node }) => selected(node)).map(choice => choice.text).sort();
+      return values.length ? values : undefined;
+    }
+    if (["select", "radio", "toggle"].includes(kind)) {
+      if (element.matches("select")) {
+        const choice = element.selectedOptions[0];
+        return choices.find(({ node }) => node === choice)?.text;
+      }
+      return choices.find(({ node }) => selected(node))?.text;
+    }
+    if (kind === "checkbox") return selected(element) ? "Checked" : "";
+    if (kind === "file") return element.files[0]?.name;
+    if (kind === "contenteditable") return element.innerText.trim();
+    if (kind === "custom") {
       const value = clean(selectControl(element)?.querySelector(".select__single-value")?.textContent ||
-        element.getAttribute("aria-valuetext") || element.value || element.innerText);
+        element.getAttribute("aria-valuetext") || element.getAttribute("aria-controls")?.split(/\s+/).map(id =>
+          findId(element, id)?.querySelector('[role="option"][aria-selected="true"]')?.textContent
+        ).find(Boolean) || element.value || element.innerText);
       return isPlaceholder(value) ? "" : value;
     }
-    if (field.kind === "select") {
-      const option = field.element.selectedOptions[0];
-      if (!option || option.matches(":disabled,[hidden]") || isPlaceholder(option.label)) return "";
+    if (element.type === "tel" && /^\+\d{1,3}$/.test(element.value.trim())) return "";
+    return element.value;
+  }
+
+  function implicitDefault(element) {
+    if (element.matches(":user-valid,:user-invalid")) return false;
+    if (element.type === "select-one") {
+      return !element.querySelector("option[selected]") &&
+        element.selectedOptions[0] === [...element.options].find(option => !option.matches(":disabled"));
     }
-    if (field.element.type === "tel" && /^\+\d{1,3}$/.test(field.element.value.trim())) return "";
-    return field.element.value;
+    if (["range", "color"].includes(element.type) && !element.hasAttribute("value")) {
+      const initial = element.cloneNode();
+      initial.value = "";
+      return element.value === initial.value;
+    }
+    return false;
   }
 
   const excludedAnswer = /\b(?:certify|attest|agree|consent|acknowledge|password|passcode|dob|date of birth|birth date|ssn|social security|passport|driver.s license|tax id|national id|captcha)\b/i;
@@ -454,8 +538,10 @@
   }
 
   function excluded(field) {
-    return excludedAnswer.test([field.label, field.name, field.id, field.section, field.autocomplete]
-      .join(" ").replace(/[_-]+/g, " "));
+    const description = [field.label, field.name, field.id, field.section, field.autocomplete]
+      .join(" ").replace(/[_-]+/g, " ");
+    return excludedAnswer.test(description) || (field.kind === "checkbox" &&
+      /\b(?:accept|authorize|signature|privacy|terms|subscribe|notifications?|opt in|sms|marketing|confirm|i have read|by checking)\b/i.test(description));
   }
 
   function fieldsAcross(roots) {
@@ -525,32 +611,13 @@
       const signature = blocked ? null : trainingKey(field);
       const metadata = fieldMetadata(field);
 
-      let value;
-      if (blocked) {
-        value = undefined;
-      } else if (field.kind === "toggle") {
-        value = field.choices.find(({ node }) => node.getAttribute("aria-pressed") === "true")?.text;
-      } else if (field.kind === "multi") {
-        value = field.choices.filter(({ node }) => node.checked).map(choice => choice.text).sort();
-      } else if (field.kind === "radio") {
-        value = field.choices.find(({ node }) => node.checked || radioSurface(node)?.getAttribute("aria-checked") === "true")?.text;
-      } else if (field.kind === "select") {
-        if (current(field)) value = element.selectedOptions[0]?.label.trim();
-      } else if (field.kind === "custom") {
-        value = clean(selectControl(element)?.querySelector(".select__single-value")?.textContent ||
-          element.getAttribute("aria-valuetext") ||
-          element.getAttribute("aria-controls")?.split(/\s+/).map(id =>
-            findId(element, id)?.querySelector('[role="option"][aria-selected="true"]')?.textContent
-          ).find(Boolean));
-      } else if (field.kind === "checkbox") {
-        value = element.checked ? "Checked" : "Unchecked";
-      } else {
-        value = current(field)?.trim();
-      }
-      const reusableValue = key && !blocked && !invalid(field) && !["unsupported", "checkbox", "file"].includes(field.kind) &&
+      const raw = blocked ? undefined : current(field);
+      const value = typeof raw === "string" ? raw.trim() : raw;
+      const reusableValue = key && !blocked && !invalid(field) && !["unsupported", "file"].includes(field.kind) &&
+        !(field.kind === "custom" && element.getAttribute("aria-expanded") === "true") &&
         value?.length && value.length <= 4000 && (Array.isArray(value) || !isPlaceholder(value));
       if (training) {
-        const previewValue = !blocked && field.kind === "custom" && !value ? clean(element.value) : value;
+        const previewValue = !blocked && field.kind === "checkbox" && !value ? "Unchecked" : value;
         fields.push({ signature, field: metadata, formLabel: roots.length > 1 ? caption : "",
           value: previewValue?.length ? previewValue : null, saveValue: Boolean(signature && reusableValue), blocked });
       }
@@ -563,11 +630,15 @@
     return { step: wizardStep(), forms: roots.length, fields, answers, picked };
   }
 
-  function setNative(element, property, value, events = ["input", "change"]) {
+  function notifyChange(element, events = ["input", "change"]) {
+    for (const type of events) element.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+  }
+
+  function setNative(element, property, value, events) {
     const prototypes = [HTMLInputElement.prototype, HTMLSelectElement.prototype, HTMLTextAreaElement.prototype];
     const prototype = prototypes.find(candidate => candidate.isPrototypeOf(element));
     Object.getOwnPropertyDescriptor(prototype, property).set.call(element, value);
-    for (const type of events) element.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+    notifyChange(element, events);
   }
 
   function put(field, result, resume) {
@@ -585,12 +656,23 @@
       return () => current(field) === resume.name;
     }
     if (field.kind === "multi") {
-      const selected = new Set(result.value);
-      const all = () => field.choices.every(({ node, text }) => node.isConnected && node.checked === selected.has(text));
+      const wanted = new Set(result.value);
       for (const { node, text } of field.choices) {
-        if (node.checked !== selected.has(text)) ([...node.labels].find(visible) || node).click();
+        if (node instanceof HTMLOptionElement) node.selected = wanted.has(text);
+        else if (Boolean(selected(node)) !== wanted.has(text)) ([...(node.labels || [])].find(visible) || node).click();
       }
-      return all;
+      if (element.matches("select")) notifyChange(element);
+      return () => field.choices.every(({ node, text }) => node.isConnected && Boolean(selected(node)) === wanted.has(text));
+    }
+    if (field.kind === "checkbox") {
+      if (result.value !== "Checked") return null;
+      element.click();
+      return () => selected(element);
+    }
+    if (field.kind === "contenteditable") {
+      element.innerText = result.value;
+      notifyChange(element);
+      return () => current(field) === result.value;
     }
     const choice = field.choices.find(option => option.text === result.value);
     if (field.kind === "toggle") {
@@ -598,13 +680,17 @@
       return () => choice.node.getAttribute("aria-pressed") === "true";
     }
     if (field.kind === "select") {
+      if (!element.matches("select")) {
+        choice.node.click();
+        return () => selected(choice.node);
+      }
       setNative(element, "selectedIndex", choice.node.index);
-      return () => element.selectedOptions[0] === choice.node;
+      return () => nativeOptions(element).some(({ node, text }) => node.selected && text === choice.text);
     }
     if (field.kind === "radio") {
-      const label = [...choice.node.labels].find(visible);
+      const label = [...(choice.node.labels || [])].find(visible);
       (visible(choice.node) ? choice.node : label || choice.node).click();
-      return () => choice.node.checked || radioSurface(choice.node)?.getAttribute("aria-checked") === "true";
+      return () => selected(choice.node);
     }
     if (field.kind === "custom") {
       choice.node.click();
@@ -673,6 +759,7 @@
         return { error: "The form changed after some fields may have been filled. Review the page and run autofill again." };
       }
       let changed = false;
+      let waitingForOptions = false;
       review = new Map();
       for (const { field, key: confirmedKey, duplicate, ambiguous, caption } of fieldsAcross(roots.filter(root => root.isConnected))) {
         const element = field.element;
@@ -685,7 +772,11 @@
           if (field.required) review.set(element, { label: field.label || "Unlabeled required field", reason: "Fill this field directly." });
           continue;
         }
-        if (current(field)) {
+        // A preceding answer may have replaced the options since this pass began.
+        if (element.matches("select")) field.choices = nativeOptions(element);
+        const existing = current(field);
+        const defaulted = existing && implicitDefault(element);
+        if (existing && !defaulted) {
           if (invalid(field)) {
             review.set(element, { label: field.label, reason: "Check the existing value and any form validation message." });
             continue;
@@ -708,27 +799,42 @@
           field.choices = await customChoices(element, query);
         }
         const options = field.choices.map(choice => choice.text);
+        const codes = field.choices.map(({ node }) => node.getAttribute("value") || node.getAttribute("data-option"));
         const key = JSON.stringify([duplicate ? confirmedKey : field.label ? normalize(field.label) : confirmedKey || normalize(identifier),
           normalize(field.help), field.kind, options.map(normalize).sort()]);
         const learnedKey = JSON.stringify([duplicate ? confirmedKey : field.label ? normalize(field.label).replace(/[?*:：\s]+$/g, "") : confirmedKey || normalize(identifier),
           normalize(field.help), normalize(field.section), field.kind, options.map(normalize).sort()]);
-        const question = { ...field, options, key };
+        const question = { ...field, options, codes, key };
         const siteExample = verified && verifiedExample(verifiedSite, confirmedKey, field, duplicate);
         const scoped = ambiguous ? undefined : (verified ? formExample?.value ?? formExample : undefined) ?? overrides[key] ??
           (verified && siteExample ? siteExample.value ?? siteExample : undefined) ?? learned[learnedKey];
-        const { value: approved, ambiguous: conflicting } = trainedAnswer(training, options, scoped);
+        const { value: approved, ambiguous: conflicting } = trainedAnswer(training, options, scoped, codes);
+        const savedChoices = element.matches("select") && (scoped !== undefined ||
+          (training && Object.values(training.types).some(values => values.length)));
+        if (defaulted && !conflicting && ((approved === undefined && !savedChoices) || approved === existing)) {
+          kept++;
+          applied.add(element);
+          continue;
+        }
         const storedAnswers = approved === undefined ? {} : { [key]: approved };
-        const result = conflicting ? { reason: "Multiple saved answers fit this question. Choose the answer for this application." } :
+        const result = blocked ? { reason: "Review and answer this question directly." } :
+          conflicting ? { reason: "Multiple saved answers fit this question. Choose the answer for this application." } :
           ["custom", "select", "radio", "toggle", "multi"].includes(field.kind) && !options.length
           ? { reason: approved === undefined ? "Could not read the available choices." :
             "A saved answer matched this question, but Bidbot could not read the dropdown choices." }
+          : savedChoices && approved === undefined
+          ? { reason: "The saved answer does not match an available option. Review the choices." }
           : resolve(question, profile, storedAnswers);
         if (result.reason) {
+          if (element.matches("select") && !blocked && !conflicting && (!options.length || savedChoices)) {
+            waitingForOptions = true;
+          }
           if (field.kind === "custom") {
             if (query && selectControl(element) && element.value === query) setNative(element, "value", "", ["input"]);
             closeCustom(element);
           }
-          if (conflicting || ["textarea", "custom"].includes(field.kind) || field.required || /salary|compensation/i.test(field.label) || options.length || !field.label) {
+          if (conflicting || ["textarea", "contenteditable", "custom", "select", "multi"].includes(field.kind) ||
+              field.required || /salary|compensation/i.test(field.label) || options.length || !field.label) {
             const signature = !blocked && trainingKey(field);
             const canSave = !ambiguous && Boolean(signature) && !["file", "checkbox"].includes(field.kind) &&
                 (!["custom", "select", "radio", "toggle", "multi"].includes(field.kind) || options.length > 0);
@@ -766,8 +872,8 @@
         changed = true;
         if (result.draft) drafts.set(key, { label: field.label, value: result.value });
       }
-      if (!changed) break;
-      if (pass < 4) await wait(175);
+      if (!changed && !waitingForOptions) break;
+      if (pass < 4) await wait(waitingForOptions ? 200 * (pass + 1) : 175);
     }
     if (uploadToken && attachment) {
       pendingUploads.clear();

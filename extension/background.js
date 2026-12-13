@@ -86,7 +86,8 @@ async function unverified({ url, step, answers }) {
     // Closed custom menus expose the selected label without the rest of the options.
     if (!options.length && answer.metadata.kind === "custom") options.push(answer.value);
     const entry = answer.signature && findTrainedField(trained, answer.metadata);
-    const learned = trainedAnswer(entry, options, scoped?.value ?? scoped);
+    const learned = trainedAnswer(entry, options, scoped?.value ?? scoped,
+      answer.metadata.options.map(option => option.value));
     return answerValue(learned.value) !== answerValue(answer.value);
   });
 }
